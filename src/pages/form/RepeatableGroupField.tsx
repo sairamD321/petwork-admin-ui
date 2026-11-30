@@ -3,7 +3,17 @@ import { IconPlus, IconTrash } from '@tabler/icons-react';
 import type { FormFieldDef } from '../../api/blueprint';
 import ExistingImages from './ExistingImages';
 import FormField from './FormField';
-import { newGroupItem, removeRowImage, rowImages, ruleOf, type FieldValue, type FormErrors, type GroupItem } from './formRules';
+import { UPC_NAMES } from '../../api/cartKey';
+import {
+  newGroupItem,
+  removeRowImage,
+  ROW_IMAGES,
+  rowImages,
+  ruleOf,
+  type FieldValue,
+  type FormErrors,
+  type GroupItem,
+} from './formRules';
 
 interface RepeatableGroupFieldProps {
   group: FormFieldDef;
@@ -14,10 +24,18 @@ interface RepeatableGroupFieldProps {
   hideLabel?: boolean;
   /** `nonrepeatableGroup`: exactly one row, no numbering, remove or add buttons. */
   single?: boolean;
+  /** Edit form: rows loaded from the server keep their locked fields (UPC, `editable: false`) read-only. */
+  editing?: boolean;
   onChange: (items: GroupItem[]) => void;
 }
 
 /** What picking a file does to the images a row already has (the backend's update rules). */
+/** UPC identifies a saved variant, so it can't change once the variant exists. */
+const isUpcField = (f: FormFieldDef) => UPC_NAMES.some((n) => n.toLowerCase() === f.field.toLowerCase());
+
+/** A row that came from the server (loaded rows always carry their current images, even when empty). */
+const isSavedRow = (item: GroupItem) => item[ROW_IMAGES] !== undefined;
+
 const fileNote = (f: FormFieldDef) =>
   ruleOf(f).multiple ? 'New files are added to the current images.' : 'A new file replaces the current image.';
 
@@ -29,6 +47,7 @@ export default function RepeatableGroupField({
   disabled,
   hideLabel,
   single,
+  editing,
   onChange,
 }: RepeatableGroupFieldProps) {
   const rule = ruleOf(group);
@@ -62,7 +81,7 @@ export default function RepeatableGroupField({
       field={c}
       value={(item[c.field] ?? (c.fieldType === 'fileUpload' ? null : '')) as FieldValue}
       error={errors[`${group.field}.${i}.${c.field}`]}
-      disabled={disabled}
+      disabled={disabled || (editing && isSavedRow(item) && (c.editable === false || isUpcField(c)))}
       note={note}
       onChange={(v) => setChild(i, c.field, v)}
     />

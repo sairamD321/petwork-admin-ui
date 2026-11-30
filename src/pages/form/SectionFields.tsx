@@ -35,6 +35,7 @@ export default function SectionFields({ fields, form, editing, narrow }: Section
                 disabled={locked}
                 hideLabel
                 single={isSingleGroup(f)}
+                editing={editing}
                 onChange={(items) => form.setValue(f.field, items)}
               />
             ) : (

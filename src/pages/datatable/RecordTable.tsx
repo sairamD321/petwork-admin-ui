@@ -2,7 +2,7 @@ import { Badge, Box, Image, Table, Text } from '@mantine/core';
 import type { CSSProperties, ReactNode } from 'react';
 import type { GridColumn } from '../../api/blueprint';
 import type { DataRecord } from '../../api/records';
-import { formatValue, isImageUrl } from './cellValue';
+import { cellImageUrl, formatValue } from './cellValue';
 import classes from './RecordTable.module.css';
 
 interface RecordTableProps {
@@ -152,7 +152,7 @@ export default function RecordTable({
               >
                 {columns.map((c) => {
                   const value = record[c.field];
-                  const image = isImageUrl(value) ? value : c.field === imageField ? imageOf?.(record) : undefined;
+                  const image = cellImageUrl(c, value) ?? (c.field === imageField ? imageOf?.(record) : undefined);
                   return (
                     <Table.Td key={c.field} className={classes.td} {...responsive(c)}>
                       {image ? <Thumbnail src={image} /> : <CellValue value={value} kind={kinds[c.field]} />}

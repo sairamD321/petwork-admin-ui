@@ -16,7 +16,7 @@ import {
   cardOfferOf,
   formatValue,
   isImageColumn,
-  isImageUrl,
+  cellImageUrl,
   productCardTitleOf,
   variantImageUrlOf,
 } from './cellValue';
@@ -92,9 +92,10 @@ export default function DataTableView({
 
   // For cards: the first column holding image URLs becomes the picture, the next one the title.
   const imageField = useMemo(
-    () => columns.find((c) => records.some((r) => isImageUrl(r[c.field])))?.field,
+    () => columns.find((c) => records.some((r) => cellImageUrl(c, r[c.field])))?.field,
     [columns, records],
   );
+  const imageColumn = columns.find((c) => c.field === imageField);
   // For the table: the picture column (by its values, else by its name) falls back to the variant image.
   const tableImageField = imageField ?? columns.find(isImageColumn)?.field;
   const titleField = columns.find((c) => c.field !== imageField)?.field;
@@ -225,7 +226,7 @@ export default function DataTableView({
                     <RecordCard
                       key={rowKey(r, i)}
                       title={titleOf(r)}
-                      imageUrl={imageField && isImageUrl(r[imageField]) ? r[imageField] : variantImageUrlOf(r)}
+                      imageUrl={(imageColumn && cellImageUrl(imageColumn, r[imageColumn.field])) || variantImageUrlOf(r)}
                       fields={cardColumns.map((c) => ({ label: c.displayName, value: r[c.field] }))}
                       size={offer.size}
                       mrp={offer.mrp}
