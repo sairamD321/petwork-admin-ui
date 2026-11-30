@@ -142,6 +142,7 @@ export default function DataTableView({
           actions={rowActions}
           variant={variant}
           cart={cartOf(r)}
+          record={r}
           onAction={(a) => onRowAction(a, r, titleOf(r))}
         />
       )

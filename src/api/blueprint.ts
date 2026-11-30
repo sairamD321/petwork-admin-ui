@@ -115,6 +115,11 @@ export interface EditFormBlueprint {
   createApi?: string;
   /** GET target for prefilling an existing record, contains `{recordId}`. Never written to. */
   dataApi?: string;
+  /**
+   * DELETE target for one loaded group row (e.g. a transfer cart line), contains `{recordId}`;
+   * the id is the row's `mappings.recordId` field. Rows added in the form are just dropped.
+   */
+  deleteApi?: string;
   refreshOnSave?: boolean;
   resetButton?: boolean;
   mappings?: Record<string, string>;

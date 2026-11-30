@@ -56,3 +56,22 @@ export const isEditAction = (a: BlueprintAction) =>
 
 /** "View" row actions GET `dataApi` (with `{variantId}` or `{upc}` filled in) and show the product page. */
 export const isViewAction = (a: BlueprintAction) => a.action.trim().toLowerCase() === 'view' && !!a.dataApi;
+
+/**
+ * Workflow actions only make sense in some record statuses (e.g. transfers): Dispatch and Cancel while
+ * DRAFT, Receive once DISPATCHED, nothing after that. Other actions, and records without a status, are
+ * always enabled.
+ */
+const ENABLED_IN: Record<string, string[]> = {
+  dispatch: ['DRAFT'],
+  cancel: ['DRAFT'],
+  receive: ['DISPATCHED'],
+};
+
+export function isActionEnabled(a: BlueprintAction, record: Record<string, unknown>): boolean {
+  const status = record.status ?? record.transferStatus;
+  if (typeof status !== 'string' || !status.trim()) return true;
+  const name = `${a.action} ${actionLabel(a)}`.toLowerCase();
+  const rule = Object.keys(ENABLED_IN).find((k) => name.includes(k));
+  return !rule || ENABLED_IN[rule].includes(status.trim().toUpperCase());
+}

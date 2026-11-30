@@ -15,6 +15,13 @@ interface SectionFieldsProps {
   narrow?: boolean;
 }
 
+/** The index in `group` of the row being removed (`removingRow` is `group.index`). */
+function removingIndexOf(removingRow: string | null, group: string): number | undefined {
+  if (!removingRow?.startsWith(`${group}.`)) return undefined;
+  const index = Number(removingRow.slice(group.length + 1));
+  return Number.isInteger(index) ? index : undefined;
+}
+
 /** The inputs of one form card. */
 export default function SectionFields({ fields, form, editing, narrow }: SectionFieldsProps) {
   return (
@@ -37,6 +44,8 @@ export default function SectionFields({ fields, form, editing, narrow }: Section
                 single={isSingleGroup(f)}
                 editing={editing}
                 onChange={(items) => form.setValue(f.field, items)}
+                onRemoveRow={(index) => void form.removeRow(f.field, index)}
+                removingIndex={removingIndexOf(form.removingRow, f.field)}
               />
             ) : (
               <Stack gap="sm">

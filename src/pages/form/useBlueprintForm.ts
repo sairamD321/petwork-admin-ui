@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { fetchEditFormBlueprint, recordIdOf, type EditFormBlueprint } from '../../api/blueprint';
-import { createRecord, fetchFormData, fetchRecord, updateRecord, type DataRecord } from '../../api/records';
+import { createRecord, deleteRecord, fetchFormData, fetchRecord, updateRecord, type DataRecord } from '../../api/records';
 import {
   defaultValue,
   dependsOn,
   existingImages,
   initialValues,
+  isLoadedRow,
   prefillRecord,
+  rowRecordId,
   toFormData,
   toJson,
   usesMultipart,
@@ -14,6 +16,7 @@ import {
   type FieldValue,
   type FormErrors,
   type FormValues,
+  type GroupItem,
 } from './formRules';
 
 interface Options {
@@ -43,6 +46,9 @@ export function useBlueprintForm({ blueprintApi, record, fallbackRecordId, onSav
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [prefillError, setPrefillError] = useState<string | null>(null);
+  /** `group.index` of the row whose DELETE is in flight. */
+  const [removingRow, setRemovingRow] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   // When editing: the row from the table, overlaid with the full details from the form's `dataApi`.
   const [details, setDetails] = useState<DataRecord | undefined>(record);
@@ -132,8 +138,36 @@ export function useBlueprintForm({ blueprintApi, record, fallbackRecordId, onSav
     }
   }
 
+  /**
+   * Removes one group row. A row loaded from the server is first deleted there through the blueprint's
+   * `deleteApi` (e.g. `inventory/api/transfercart/{recordId}`, id from `mappings.recordId`), and only
+   * leaves the form once that succeeds. Rows added in the form, or forms without `deleteApi`, just drop it.
+   */
+  async function removeRow(field: string, index: number) {
+    if (load.status !== 'ready' || removingRow) return;
+    const item = ((values[field] as GroupItem[] | undefined) ?? [])[index];
+    if (!item) return;
+    const { deleteApi, mappings } = load.blueprint;
+    const recordId = deleteApi && isLoadedRow(item) ? rowRecordId(item, mappings) : undefined;
+    setRemoveError(null);
+    if (deleteApi && recordId) {
+      setRemovingRow(`${field}.${index}`);
+      try {
+        await deleteRecord(deleteApi, recordId);
+      } catch (err) {
+        setRemoveError(message(err, 'Could not remove the item.'));
+        return;
+      } finally {
+        setRemovingRow(null);
+      }
+    }
+    setValues((prev) => ({ ...prev, [field]: ((prev[field] as GroupItem[]) ?? []).filter((it) => it !== item) }));
+    // Row errors are keyed by index, which shifts; they come back on the next save if still wrong.
+    setErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(`${field}.`))));
+  }
+
   /** Product-level image URLs from the fetched details, per file-upload field (edit only). */
   const images = useMemo(() => existingImages(fields, details), [fields, details]);
 
-  return { load, fields, values, errors, setValue, reset, submit, saving, saveError, prefillError, images };
+  return { load, fields, values, errors, setValue, reset, submit, saving, saveError, prefillError, images, removeRow, removingRow, removeError };
 }

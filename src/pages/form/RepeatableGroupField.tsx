@@ -27,6 +27,10 @@ interface RepeatableGroupFieldProps {
   /** Edit form: rows loaded from the server keep their locked fields (UPC, `editable: false`) read-only. */
   editing?: boolean;
   onChange: (items: GroupItem[]) => void;
+  /** Handles the trash button instead of dropping the row locally (e.g. to DELETE it on the server first). */
+  onRemoveRow?: (index: number) => void;
+  /** Row whose removal is in flight: its button spins, the others wait. */
+  removingIndex?: number;
 }
 
 /** What picking a file does to the images a row already has (the backend's update rules). */
@@ -49,6 +53,8 @@ export default function RepeatableGroupField({
   single,
   editing,
   onChange,
+  onRemoveRow,
+  removingIndex,
 }: RepeatableGroupFieldProps) {
   const rule = ruleOf(group);
   const min = Number(rule.minItems) || 0;
@@ -111,8 +117,9 @@ export default function RepeatableGroupField({
                     variant="subtle"
                     color="red"
                     aria-label="Remove"
-                    disabled={disabled || items.length <= min}
-                    onClick={() => onChange(items.filter((_, j) => j !== i))}
+                    loading={removingIndex === i}
+                    disabled={disabled || items.length <= min || (removingIndex !== undefined && removingIndex !== i)}
+                    onClick={() => (onRemoveRow ? onRemoveRow(i) : onChange(items.filter((_, j) => j !== i)))}
                   >
                     <IconTrash size={16} />
                   </ActionIcon>

@@ -167,9 +167,34 @@ export function removeRowImage(item: GroupItem, url: string): GroupItem {
   };
 }
 
-/** A group row without the display-only image bookkeeping, as sent to the backend. */
+/**
+ * Hidden key on a loaded group row: the row's plain values as the server sent them (JSON), so its id
+ * (e.g. `upc`) is known even when it isn't one of the group's child fields. Never sent.
+ */
+export const ROW_SOURCE = '__source';
+
+/** A row that came from the server (loaded rows always carry their current images, even when empty). */
+export const isLoadedRow = (item: GroupItem) => typeof item[ROW_IMAGES] === 'string';
+
+/** A loaded row's id: the field `mappings.recordId` names, from its inputs or else its server values. */
+export function rowRecordId(item: GroupItem, mappings: Record<string, string> | undefined): string | undefined {
+  const field = mappings?.recordId;
+  if (!field) return undefined;
+  const own = item[field];
+  if (typeof own === 'string' && own.trim()) return own.trim();
+  let source: Record<string, unknown> = {};
+  try {
+    source = JSON.parse(String(item[ROW_SOURCE] ?? '{}')) as Record<string, unknown>;
+  } catch {
+    /* no server values */
+  }
+  const v = source[field];
+  return typeof v === 'string' || typeof v === 'number' ? String(v) : undefined;
+}
+
+/** A group row without the display-only bookkeeping (images, server values), as sent to the backend. */
 function stripRowImages(item: GroupItem): GroupItem {
-  const { [ROW_IMAGES]: _images, [ROW_REMOVED]: _removed, ...rest } = item;
+  const { [ROW_IMAGES]: _images, [ROW_REMOVED]: _removed, [ROW_SOURCE]: _source, ...rest } = item;
   return rest;
 }
 
@@ -250,6 +275,9 @@ function groupItemFrom(f: FormFieldDef, source: Record<string, unknown>): GroupI
     .map((r) => ({ ...r, field: fileChildren[0]?.field }));
   // Always set on loaded rows (even when empty), so the payload knows the row came from the server.
   item[ROW_IMAGES] = JSON.stringify(uniqueByUrl([...own, ...other]));
+  item[ROW_SOURCE] = JSON.stringify(
+    Object.fromEntries(Object.entries(source).filter(([, v]) => typeof v === 'string' || typeof v === 'number')),
+  );
   return item;
 }
 
