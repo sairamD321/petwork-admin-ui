@@ -31,6 +31,8 @@ interface RepeatableGroupFieldProps {
   onRemoveRow?: (index: number) => void;
   /** Row whose removal is in flight: its button spins, the others wait. */
   removingIndex?: number;
+  /** Rows loaded from the server are deleted there (blueprint `deleteApi`), so even the last one can go. */
+  deletesSavedRows?: boolean;
 }
 
 /** What picking a file does to the images a row already has (the backend's update rules). */
@@ -55,6 +57,7 @@ export default function RepeatableGroupField({
   onChange,
   onRemoveRow,
   removingIndex,
+  deletesSavedRows,
 }: RepeatableGroupFieldProps) {
   const rule = ruleOf(group);
   const min = Number(rule.minItems) || 0;
@@ -118,7 +121,11 @@ export default function RepeatableGroupField({
                     color="red"
                     aria-label="Remove"
                     loading={removingIndex === i}
-                    disabled={disabled || items.length <= min || (removingIndex !== undefined && removingIndex !== i)}
+                    disabled={
+                      disabled ||
+                      (items.length <= min && !(deletesSavedRows && isSavedRow(item))) ||
+                      (removingIndex !== undefined && removingIndex !== i)
+                    }
                     onClick={() => (onRemoveRow ? onRemoveRow(i) : onChange(items.filter((_, j) => j !== i)))}
                   >
                     <IconTrash size={16} />

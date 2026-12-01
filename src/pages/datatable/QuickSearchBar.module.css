@@ -151,3 +151,18 @@
     transform: none;
   }
 }
+
+/* Date filter calendar: days with records are bold and dark, days without them dimmed. */
+.day:not([data-selected]) {
+  color: var(--mantine-color-dimmed);
+  font-weight: 400;
+}
+
+.day[data-has-records]:not([data-selected]) {
+  color: var(--mantine-color-text);
+  font-weight: 700;
+}
+
+.day[data-has-records][data-selected] {
+  font-weight: 700;
+}

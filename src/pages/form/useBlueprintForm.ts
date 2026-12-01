@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { fetchEditFormBlueprint, recordIdOf, type EditFormBlueprint } from '../../api/blueprint';
+import { notifyCartChanged } from '../../api/cartEvents';
 import { createRecord, deleteRecord, fetchFormData, fetchRecord, updateRecord, type DataRecord } from '../../api/records';
 import {
   defaultValue,
@@ -7,7 +8,9 @@ import {
   existingImages,
   initialValues,
   isLoadedRow,
+  newGroupItem,
   prefillRecord,
+  ruleOf,
   rowRecordId,
   toFormData,
   toJson,
@@ -154,6 +157,8 @@ export function useBlueprintForm({ blueprintApi, record, fallbackRecordId, onSav
       setRemovingRow(`${field}.${index}`);
       try {
         await deleteRecord(deleteApi, recordId);
+        // e.g. a transfer cart line: the table's cards and cart count drop it too.
+        notifyCartChanged();
       } catch (err) {
         setRemoveError(message(err, 'Could not remove the item.'));
         return;
@@ -161,7 +166,14 @@ export function useBlueprintForm({ blueprintApi, record, fallbackRecordId, onSav
         setRemovingRow(null);
       }
     }
-    setValues((prev) => ({ ...prev, [field]: ((prev[field] as GroupItem[]) ?? []).filter((it) => it !== item) }));
+    // Deleting the last saved row leaves a blank one when the group needs a minimum (e.g. the transfer's items).
+    const group = fields.find((f) => f.field === field);
+    const min = group ? Number(ruleOf(group).minItems) || 0 : 0;
+    setValues((prev) => {
+      const rest = ((prev[field] as GroupItem[]) ?? []).filter((it) => it !== item);
+      while (group && rest.length < min) rest.push(newGroupItem(group));
+      return { ...prev, [field]: rest };
+    });
     // Row errors are keyed by index, which shifts; they come back on the next save if still wrong.
     setErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(`${field}.`))));
   }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { BlueprintAction, DataTableBlueprint } from '../../api/blueprint';
+import { onCartChanged } from '../../api/cartEvents';
 import { fetchCart, type Cart } from '../../api/records';
 import { isCartAction, isCartNamed } from './actionDisplay';
 
@@ -63,6 +64,9 @@ export function useCart(blueprint: DataTableBlueprint | null): CartController {
     setLoad((l) => (l.status === 'ready' ? l : { status: 'loading' }));
     setLoadCount((n) => n + 1);
   }, []);
+
+  // A change made elsewhere (e.g. the transfer form deleting a line): reload so every view matches.
+  useEffect(() => (cartApi ? onCartChanged(reload) : undefined), [cartApi, reload]);
 
   return { addAction, quantities, setQuantity, load, reload };
 }
