@@ -193,6 +193,7 @@ export default function DataTableView({
               search={search}
               onChange={setSearch}
               resultHint={resultHint}
+              records={records}
             />
           )}
           {showModeSwitch && (

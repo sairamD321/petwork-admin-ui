@@ -1,6 +1,8 @@
 import { ActionIcon, Button, Group, Loader, Text, Tooltip, UnstyledButton } from '@mantine/core';
 import { IconMinus, IconPlus, IconShoppingCartPlus, IconTrash } from '@tabler/icons-react';
 import { useState } from 'react';
+import { notifyCartChanged } from '../../api/cartEvents';
+import { ApiError } from '../../api/client';
 import { removeFromCart, setCartQuantity } from '../../api/records';
 import type { BlueprintAction } from '../../api/blueprint';
 import { actionLabel } from './actionDisplay';
@@ -48,7 +50,16 @@ export default function CartStepper({
       else await setCartQuantity(action.createApi, cartKey, next);
       onQuantityChange(next);
     } catch (err) {
+      // Removing a line that is already gone (deleted elsewhere) is what we wanted anyway.
+      const gone = (err instanceof ApiError && err.status === 404) || (err instanceof Error && /not found/i.test(err.message));
+      if (next <= 0 && gone) {
+        onQuantityChange(0);
+        notifyCartChanged();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Could not update the cart.');
+      // This view may be out of date: resync every cart view with the backend.
+      notifyCartChanged();
     } finally {
       setSending(false);
     }

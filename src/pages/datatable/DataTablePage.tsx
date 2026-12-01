@@ -93,6 +93,13 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
   const cartFallbackImages = useMemo(() => cartImagesByKey(loadedRecords ?? []), [loadedRecords]);
   const cartProductTitles = useMemo(() => cartTitlesByKey(loadedRecords ?? []), [loadedRecords]);
   const cartUnits = Object.values(cart.quantities).reduce((n, q) => n + (q > 0 ? q : 0), 0);
+  // The button that shows the cart's count: the "Cart" button, else the form that checks the cart out
+  // (e.g. Transfer - Store's "Transfer", whose form lists the transfer cart) on pages with Add to Cart.
+  const formActions = (blueprint?.actions ?? []).filter((a) => !!a.blueprintApi);
+  const cartBadgeAction =
+    cartHeaderAction ??
+    formActions.find(isCartNamed) ??
+    (cart.addAction && formActions.length === 1 ? formActions[0] : undefined);
 
   // The form is a page of its own: opening it adds a history entry, so the browser's
   // Back button (and our Back buttons, via history.back) return to the list.
@@ -109,16 +116,13 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
   }
   const closeForm = () => window.history.back();
 
-  const overlayOpen = !!form || !!view;
+  // Back closes the top page only: a form opened from the product page returns to the product page.
   useEffect(() => {
-    if (!overlayOpen) return;
-    const onPop = () => {
-      setForm(null);
-      setView(null);
-    };
+    if (!form && !view) return;
+    const onPop = () => (form ? setForm(null) : setView(null));
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, [overlayOpen]);
+  }, [form, view]);
 
   function onHeaderAction(a: BlueprintAction) {
     // "Cart": GET its dataApi fresh and show the cart panel.
@@ -165,6 +169,23 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
   const cartButton = cartHeaderAction ? (
     <HeaderActionButton action={cartHeaderAction} units={cartUnits} onClick={() => onHeaderAction(cartHeaderAction)} />
   ) : null;
+  // Every header action (Cart, Transfer, ...), the same on the list and on the product page.
+  const headerButtons = (
+    <Group gap="sm">
+      {(blueprint?.actions ?? []).map((a) =>
+        a === cartHeaderAction ? (
+          <span key={a.action}>{cartButton}</span>
+        ) : (
+          <HeaderActionButton
+            key={a.action}
+            action={a}
+            units={a === cartBadgeAction ? cartUnits : 0}
+            onClick={() => onHeaderAction(a)}
+          />
+        ),
+      )}
+    </Group>
+  );
   const cartDrawer = (
     <CartDrawer
       opened={cartOpen}
@@ -175,23 +196,6 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
       productTitles={cartProductTitles}
     />
   );
-
-  if (view) {
-    return (
-      <Suspense fallback={null}>
-        <ProductViewPage
-          action={view.action}
-          cartKey={view.cartKey}
-          title={actionLabel(view.action)}
-          subtitle={title}
-          cart={cart}
-          onBack={closeForm}
-          headerRight={cartButton}
-        />
-        {cartDrawer}
-      </Suspense>
-    );
-  }
 
   if (form) {
     return (
@@ -214,6 +218,23 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
     );
   }
 
+  if (view) {
+    return (
+      <Suspense fallback={null}>
+        <ProductViewPage
+          action={view.action}
+          cartKey={view.cartKey}
+          title={actionLabel(view.action)}
+          subtitle={title}
+          cart={cart}
+          onBack={closeForm}
+          headerRight={headerButtons}
+        />
+        {cartDrawer}
+      </Suspense>
+    );
+  }
+
   return (
     // Fills the screen below the header (60px) minus the shell's padding, so the page itself never
     // scrolls: the heading, cart button and search stay put and only the product list scrolls.
@@ -225,15 +246,7 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
           </Title>
           <span className={titleClasses.bar} aria-hidden />
         </div>
-        <Group gap="sm">
-          {(blueprint?.actions ?? []).map((a) =>
-            a === cartHeaderAction ? (
-              <span key={a.action}>{cartButton}</span>
-            ) : (
-              <HeaderActionButton key={a.action} action={a} onClick={() => onHeaderAction(a)} />
-            ),
-          )}
-        </Group>
+        {headerButtons}
       </Group>
 
       {state.status === 'loading' && (

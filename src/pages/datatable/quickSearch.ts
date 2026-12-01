@@ -10,6 +10,19 @@ export interface SearchOption {
 
 export const isDropdown = (f: SearchField) => f.fieldType === 'dropDown' || f.fieldType === 'cascadeDropDown';
 
+/** `date` / `datePicker` fields pick one day from a calendar; the value is `YYYY-MM-DD`. */
+export const isDateField = (f: SearchField) => /^date/i.test(f.fieldType);
+
+/** The `YYYY-MM-DD` days the records have under `field` (e.g. `2026-11-30T03:40:11Z` → `2026-11-30`). */
+export function recordDays(records: Record<string, unknown>[], field: string): Set<string> {
+  const days = new Set<string>();
+  for (const r of records) {
+    const v = r[field];
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)) days.add(v.slice(0, 10));
+  }
+  return days;
+}
+
 /**
  * Turns option rows into `{ value, label }` using the field's `dropdownCode` / `dropdownValue`.
  * Duplicate values are dropped: the backend can repeat entries (e.g. brands), and Mantine's Select

@@ -46,6 +46,7 @@ export default function SectionFields({ fields, form, editing, narrow }: Section
                 onChange={(items) => form.setValue(f.field, items)}
                 onRemoveRow={(index) => void form.removeRow(f.field, index)}
                 removingIndex={removingIndexOf(form.removingRow, f.field)}
+                deletesSavedRows={form.load.status === 'ready' && !!form.load.blueprint.deleteApi}
               />
             ) : (
               <Stack gap="sm">

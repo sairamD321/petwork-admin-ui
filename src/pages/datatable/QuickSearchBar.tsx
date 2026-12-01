@@ -11,11 +11,12 @@ import {
   TextInput,
   type MantineTransition,
 } from '@mantine/core';
-import { IconAdjustmentsHorizontal, IconChevronDown, IconFilter, IconSearch } from '@tabler/icons-react';
+import { DatePickerInput } from '@mantine/dates';
+import { IconAdjustmentsHorizontal, IconCalendar, IconChevronDown, IconFilter, IconSearch } from '@tabler/icons-react';
 import { useClickOutside } from '@mantine/hooks';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SearchField } from '../../api/blueprint';
-import { isActive, isDropdown, minLength, type QuickSearch } from './quickSearch';
+import { isActive, isDateField, isDropdown, minLength, recordDays, type QuickSearch } from './quickSearch';
 import classes from './QuickSearchBar.module.css';
 import { useSearchOptions } from './useSearchOptions';
 
@@ -28,6 +29,8 @@ interface QuickSearchBarProps {
   onChange: (search: QuickSearch) => void;
   /** Search status ("Searching...", "20 results"), shown under the last active filter. */
   resultHint?: string;
+  /** The loaded records; date filters show the days they have in bold. */
+  records?: Record<string, unknown>[];
 }
 
 /** Hints go below the inputs so every filter stays top-aligned in one line. */
@@ -62,11 +65,16 @@ const DROPDOWN_CLASSES = {
  * One filter per quick-search field, in blueprint order, all on one line.
  * The remaining fields sit behind a square filter button at the right end of the bar.
  */
-export default function QuickSearchBar({ fields, moreFields = [], search, onChange, resultHint }: QuickSearchBarProps) {
+export default function QuickSearchBar({ fields, moreFields = [], search, onChange, resultHint, records = [] }: QuickSearchBarProps) {
   const lastActive = fields.filter((f) => isActive(f, search[f.field])).at(-1);
   const renderFilter = (f: SearchField, hint?: string, inPopover?: boolean) => {
     const value = search[f.field] ?? '';
     const set = (v: string) => onChange({ ...search, [f.field]: v });
+    if (isDateField(f)) {
+      return (
+        <DateFilter key={f.field} field={f} value={value} onChange={set} hint={hint} inPopover={inPopover} records={records} />
+      );
+    }
     return isDropdown(f) ? (
       <DropdownFilter key={f.field} field={f} value={value} onChange={set} hint={hint} inPopover={inPopover} />
     ) : (
@@ -255,6 +263,44 @@ function DropdownFilter({ field, value, onChange, hint, inPopover }: FilterProps
       // Inside the filter panel the menu must not portal out, or picking an option would close the panel.
       comboboxProps={inPopover ? { ...DROPDOWN_PROPS, withinPortal: false } : DROPDOWN_PROPS}
       classNames={DROPDOWN_CLASSES}
+      style={GROW}
+    />
+  );
+}
+
+/**
+ * A calendar to pick one day (`YYYY-MM-DD`). Days the loaded records have are bold and dark, the rest dimmed;
+ * it opens on the latest such day's month.
+ */
+function DateFilter({
+  field,
+  value,
+  onChange,
+  hint,
+  inPopover,
+  records,
+}: FilterProps & { hint?: string; inPopover?: boolean; records: Record<string, unknown>[] }) {
+  const days = useMemo(() => recordDays(records, field.field), [records, field.field]);
+  const latest = useMemo(() => [...days].sort().at(-1), [days]);
+  return (
+    <DatePickerInput
+      aria-label={field.displayName}
+      placeholder={field.placeholder || field.displayName}
+      title={field.toolTip || undefined}
+      value={value || null}
+      onChange={(v) => onChange(v ?? '')}
+      valueFormat="YYYY-MM-DD"
+      defaultDate={value || latest}
+      getDayProps={(date) => (days.has(date) ? { 'data-has-records': true } : {})}
+      clearable
+      disabled={field.editable === false}
+      description={hint}
+      inputWrapperOrder={HINT_BELOW}
+      // Inside the filter panel the calendar must not portal out, or picking a day would close the panel.
+      popoverProps={{ ...DROPDOWN_PROPS, withinPortal: !inPopover }}
+      classNames={{ ...INPUT_CLASSES, day: classes.day }}
+      className={value ? classes.filled : undefined}
+      leftSection={<IconCalendar size={16} />}
       style={GROW}
     />
   );
