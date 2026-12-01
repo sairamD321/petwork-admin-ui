@@ -10,6 +10,16 @@ export type FormErrors = Record<string, string>;
 
 export const ruleOf = (f: FormFieldDef): FieldRule => f.rules?.[0] ?? {};
 
+/**
+ * Group fields hold child fields. `repeatableGroup` is a list of rows (e.g. variants);
+ * `nonrepeatableGroup` is exactly one row, sent to the backend as a single object.
+ * Internally both are a `GroupItem[]` (the single group always has one item), so they share
+ * rendering, validation and image handling.
+ */
+export const isGroupField = (f: FormFieldDef) =>
+  f.fieldType === 'repeatableGroup' || f.fieldType === 'nonrepeatableGroup';
+export const isSingleGroup = (f: FormFieldDef) => f.fieldType === 'nonrepeatableGroup';
+
 // --- Visibility ---
 
 /** Only `field.x == 'v'` / `field.x != 'v'` clauses joined by && and || are understood. */
@@ -54,6 +64,7 @@ export function newGroupItem(group: FormFieldDef): GroupItem {
 
 export function defaultValue(f: FormFieldDef): FieldValue {
   if (isFileField(f)) return fileDefault(f);
+  if (isSingleGroup(f)) return [newGroupItem(f)];
   if (f.fieldType === 'repeatableGroup') {
     return Array.from({ length: Number(ruleOf(f).minItems) || 0 }, () => newGroupItem(f));
   }
@@ -156,9 +167,34 @@ export function removeRowImage(item: GroupItem, url: string): GroupItem {
   };
 }
 
-/** A group row without the display-only image bookkeeping, as sent to the backend. */
+/**
+ * Hidden key on a loaded group row: the row's plain values as the server sent them (JSON), so its id
+ * (e.g. `upc`) is known even when it isn't one of the group's child fields. Never sent.
+ */
+export const ROW_SOURCE = '__source';
+
+/** A row that came from the server (loaded rows always carry their current images, even when empty). */
+export const isLoadedRow = (item: GroupItem) => typeof item[ROW_IMAGES] === 'string';
+
+/** A loaded row's id: the field `mappings.recordId` names, from its inputs or else its server values. */
+export function rowRecordId(item: GroupItem, mappings: Record<string, string> | undefined): string | undefined {
+  const field = mappings?.recordId;
+  if (!field) return undefined;
+  const own = item[field];
+  if (typeof own === 'string' && own.trim()) return own.trim();
+  let source: Record<string, unknown> = {};
+  try {
+    source = JSON.parse(String(item[ROW_SOURCE] ?? '{}')) as Record<string, unknown>;
+  } catch {
+    /* no server values */
+  }
+  const v = source[field];
+  return typeof v === 'string' || typeof v === 'number' ? String(v) : undefined;
+}
+
+/** A group row without the display-only bookkeeping (images, server values), as sent to the backend. */
 function stripRowImages(item: GroupItem): GroupItem {
-  const { [ROW_IMAGES]: _images, [ROW_REMOVED]: _removed, ...rest } = item;
+  const { [ROW_IMAGES]: _images, [ROW_REMOVED]: _removed, [ROW_SOURCE]: _source, ...rest } = item;
   return rest;
 }
 
@@ -190,7 +226,7 @@ function withoutFiles(group: FormFieldDef, item: GroupItem): Record<string, unkn
 function allRemovedImages(fields: FormFieldDef[], values: FormValues): string[] {
   return fields.flatMap((f) => {
     const v = values[f.field];
-    return f.fieldType === 'repeatableGroup' && isGroupList(v) ? v.flatMap(removedImages) : [];
+    return isGroupField(f) && isGroupList(v) ? v.flatMap(removedImages) : [];
   });
 }
 
@@ -202,7 +238,7 @@ export function existingImages(fields: FormFieldDef[], record: DataRecord | unde
   if (!record) return {};
   const fileFields = fields.filter((f) => f.fieldType === 'fileUpload');
   if (!fileFields.length) return {};
-  const groupFields = new Set(fields.filter((f) => f.fieldType === 'repeatableGroup').map((f) => f.field));
+  const groupFields = new Set(fields.filter(isGroupField).map((f) => f.field));
   const out: Record<string, ImageRef[]> = {};
   const claimed = new Set<string>();
   for (const f of fileFields) {
@@ -239,11 +275,22 @@ function groupItemFrom(f: FormFieldDef, source: Record<string, unknown>): GroupI
     .map((r) => ({ ...r, field: fileChildren[0]?.field }));
   // Always set on loaded rows (even when empty), so the payload knows the row came from the server.
   item[ROW_IMAGES] = JSON.stringify(uniqueByUrl([...own, ...other]));
+  item[ROW_SOURCE] = JSON.stringify(
+    Object.fromEntries(Object.entries(source).filter(([, v]) => typeof v === 'string' || typeof v === 'number')),
+  );
   return item;
 }
 
 function fromRecord(f: FormFieldDef, record: DataRecord): FieldValue | undefined {
   if (f.fieldType === 'fileUpload') return undefined; // files can't be prefilled
+  if (isSingleGroup(f)) {
+    // Full details carry the group as one object (e.g. `dimensions: {...}`); a list's first row is accepted too.
+    const own = record[f.field];
+    const source = isPlainObject(own) ? own : Array.isArray(own) ? own.find(isPlainObject) : undefined;
+    if (source) return [groupItemFrom(f, source)];
+    if (!(f.childFields ?? []).some((c) => record[c.field] != null)) return undefined;
+    return [groupItemFrom(f, record)];
+  }
   if (f.fieldType === 'repeatableGroup') {
     // Full details carry the group as a list (e.g. `variants: [...]`); a list row may only have flat fields.
     const list = record[f.field];
@@ -252,6 +299,65 @@ function fromRecord(f: FormFieldDef, record: DataRecord): FieldValue | undefined
     return [groupItemFrom(f, record)];
   }
   return simpleFromRecord(f, record[f.field]);
+}
+
+// --- Prefill from a form's `dataApi` (forms opened without a record) ---
+
+/** Every list of objects in a response (up to a few levels deep), with the key it sits under. */
+function objectLists(node: unknown, key = '', depth = 0, out: { key: string; rows: Record<string, unknown>[] }[] = []) {
+  if (depth > 5 || !node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    const rows = node.filter(isPlainObject);
+    if (rows.length) out.push({ key, rows });
+    rows.forEach((r) => objectLists(r, key, depth + 1, out));
+    return out;
+  }
+  for (const [k, v] of Object.entries(node)) objectLists(v, k, depth + 1, out);
+  return out;
+}
+
+/** A row with its nested objects' values lifted up (e.g. `variant.upc` -> `upc`); the row's own values win. */
+function flattenRow(row: Record<string, unknown>): Record<string, unknown> {
+  const lifted: Record<string, unknown> = {};
+  for (const v of Object.values(row)) {
+    if (isPlainObject(v)) Object.assign(lifted, Object.fromEntries(Object.entries(v).filter(([, x]) => !isPlainObject(x))));
+  }
+  return { ...lifted, ...row };
+}
+
+/**
+ * Turns a `dataApi` response into a record for `initialValues`, whatever its shape:
+ * - top-level fields come from the object (the body, `data`, `record`, or a single `records[0]`)
+ *   that has the most of the form's field names;
+ * - each group field (e.g. the transfer's items) takes the list stored under its own name, else the
+ *   list whose rows share the most child field names with it, else the only list in the response.
+ */
+export function prefillRecord(fields: FormFieldDef[], body: unknown): DataRecord {
+  if (!body || typeof body !== 'object') return {};
+  const names = fields.map((f) => f.field);
+  const b = body as Record<string, unknown>;
+  const candidates = [
+    Array.isArray(body) ? undefined : b,
+    b.data,
+    b.record,
+    Array.isArray(b.records) && b.records.length === 1 ? b.records[0] : undefined,
+  ].filter(isPlainObject);
+  const score = (o: Record<string, unknown>) => names.filter((n) => n in o).length;
+  const base: DataRecord = { ...(candidates.sort((x, y) => score(y) - score(x))[0] ?? {}) } as DataRecord;
+
+  const lists = objectLists(body);
+  for (const g of fields.filter(isGroupField)) {
+    if (Array.isArray(base[g.field]) || (isSingleGroup(g) && isPlainObject(base[g.field]))) continue;
+    const children = (g.childFields ?? []).map((c) => c.field);
+    const overlap = (rows: Record<string, unknown>[]) =>
+      rows.reduce((n, r) => n + children.filter((c) => c in flattenRow(r)).length, 0);
+    const best =
+      lists.find((l) => l.key === g.field) ??
+      [...lists].sort((x, y) => overlap(y.rows) - overlap(x.rows)).find((l) => overlap(l.rows) > 0) ??
+      (lists.length === 1 ? lists[0] : undefined);
+    if (best) base[g.field] = best.rows.map(flattenRow) as unknown as DataRecord[string];
+  }
+  return base;
 }
 
 /** One value per field name; when editing, record values matching a field name are prefilled. */
@@ -349,7 +455,7 @@ export function validate(fields: FormFieldDef[], values: FormValues): FormErrors
     const value = values[f.field];
     const r = ruleOf(f);
     let msg: string | null = null;
-    if (f.fieldType === 'repeatableGroup') checkGroup(f, (value as GroupItem[]) ?? [], errors);
+    if (isGroupField(f)) checkGroup(f, (value as GroupItem[]) ?? [], errors);
     else if (f.fieldType === 'fileUpload') msg = checkFiles(f.displayName, value, r);
     else if (f.fieldType === 'checkBox') msg = r.mandatory && value !== true ? `${f.displayName} is required` : null;
     else msg = checkText(f.displayName, String(value ?? ''), r, values);
@@ -376,12 +482,19 @@ export function usesMultipart(fields: FormFieldDef[]): boolean {
 }
 
 const groupOf = (fields: FormFieldDef[], name: string) =>
-  fields.find((f) => f.field === name && f.fieldType === 'repeatableGroup');
+  fields.find((f) => f.field === name && isGroupField(f));
+
+/** A group's JSON value: a list of rows, or one object for a `nonrepeatableGroup`. */
+function groupJson(group: FormFieldDef, items: GroupItem[]): unknown {
+  const rows = items.map((item) => withoutFiles(group, item));
+  return isSingleGroup(group) ? (rows[0] ?? {}) : rows;
+}
 
 /**
  * Multipart body with every form field: files as parts, groups as JSON, checkboxes as "true"/"false",
  * text trimmed (empty text is sent as ""). Files picked in a group row go as `group[i][field]`
- * (e.g. `variants[0][mainImage]`, `variants[0][subImages]` repeated per file).
+ * (e.g. `variants[0][mainImage]`, `variants[0][subImages]` repeated per file);
+ * files in a `nonrepeatableGroup` go as `group[field]`.
  */
 export function toFormData(fields: FormFieldDef[], values: FormValues): FormData {
   const data = new FormData();
@@ -392,13 +505,14 @@ export function toFormData(fields: FormFieldDef[], values: FormValues): FormData
     else if (Array.isArray(v)) {
       const group = groupOf(fields, name);
       if (!group || !isGroupList(v)) continue;
-      data.append(name, JSON.stringify(v.map((item) => withoutFiles(group, item))));
+      data.append(name, JSON.stringify(groupJson(group, v)));
       v.forEach((item, i) => {
         for (const c of group.childFields ?? []) {
           if (!isFileField(c)) continue;
           const picked = item[c.field];
           const files = picked instanceof File ? [picked] : Array.isArray(picked) ? picked : [];
-          files.forEach((file) => data.append(`${name}[${i}][${c.field}]`, file));
+          const key = isSingleGroup(group) ? `${name}[${c.field}]` : `${name}[${i}][${c.field}]`;
+          files.forEach((file) => data.append(key, file));
         }
       });
     } else if (typeof v === 'boolean') data.append(name, String(v));
@@ -417,7 +531,7 @@ export function toJson(fields: FormFieldDef[], values: FormValues): Record<strin
     const v = values[name] ?? null;
     const group = groupOf(fields, name);
     body[name] =
-      typeof v === 'string' ? v.trim() : group && isGroupList(v) ? v.map((item) => withoutFiles(group, item)) : v;
+      typeof v === 'string' ? v.trim() : group && isGroupList(v) ? groupJson(group, v) : v;
   }
   const removed = allRemovedImages(fields, values);
   if (removed.length) body.removeImages = removed;

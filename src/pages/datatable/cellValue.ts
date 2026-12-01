@@ -1,18 +1,65 @@
+import { LEGACY_ID_NAMES, toCartKey, UPC_NAMES, VARIANT_ID_NAMES } from '../../api/cartKey';
+
 const IMAGE_URL = /^https?:\/\/\S+\.(png|jpe?g|webp|gif|svg|avif)(\?\S*)?$/i;
 
 export function isImageUrl(value: unknown): value is string {
   return typeof value === 'string' && IMAGE_URL.test(value);
 }
 
-function hasMainImage(value: unknown): value is { mainImage: string; isDefault?: unknown } {
-  return typeof value === 'object' && value !== null && 'mainImage' in value && isImageUrl(value.mainImage);
+const URL_LIKE = /^(https?:)?\/\/\S+$|^\/\S+$|^data:image\//i;
+const isUrlLike = (value: unknown): value is string => typeof value === 'string' && URL_LIKE.test(value.trim());
+const IMAGE_KEY = /image|img|photo|picture|thumb|gallery/i;
+
+/** A picture URL from one image-named value: a URL string, a list of them, or `{ url | src | imageUrl }`. */
+function pictureFrom(value: unknown, depth = 0): string | undefined {
+  if (depth > 3 || value === null || value === undefined) return undefined;
+  if (isUrlLike(value)) return value.trim();
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = pictureFrom(item, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (typeof value === 'object') {
+    const o = value as Record<string, unknown>;
+    return pictureFrom(o.url ?? o.src ?? o.imageUrl ?? o.link ?? o.href, depth + 1);
+  }
+  return undefined;
 }
 
-/** A product's picture from `variants[].mainImage`: the default variant's, else the first one's. */
+/** The first picture on an object under an image-named key (`mainImage` before `images`), not looking in `variants`. */
+export function ownImageUrlOf(source: Record<string, unknown>): string | undefined {
+  const keys = Object.keys(source)
+    .filter((k) => IMAGE_KEY.test(k))
+    .sort((a, b) => Number(/main|primary|default/i.test(b)) - Number(/main|primary|default/i.test(a)));
+  for (const key of keys) {
+    const found = pictureFrom(source[key]);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** A cell's picture: any image-file URL, or any URL at all in a column named like an image column. */
+export function cellImageUrl(column: { field: string; displayName: string }, value: unknown): string | undefined {
+  if (isImageUrl(value)) return value;
+  return isImageColumn(column) ? pictureFrom(value) : undefined;
+}
+
+/**
+ * A product's picture: the default variant's image, else the first variant with one, else the
+ * product's own image (`mainImage`, `images[0]`, `{ url }`...).
+ */
 export function variantImageUrlOf(record: Record<string, unknown>): string | undefined {
-  if (!Array.isArray(record.variants)) return undefined;
-  const variants = record.variants.filter(hasMainImage);
-  return variants.find((variant) => variant.isDefault === true)?.mainImage ?? variants[0]?.mainImage;
+  const variants = Array.isArray(record.variants)
+    ? record.variants.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+    : [];
+  const byDefault = [...variants].sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true));
+  for (const variant of byDefault) {
+    const found = ownImageUrlOf(variant);
+    if (found) return found;
+  }
+  return ownImageUrlOf(record);
 }
 
 const normalizeName = (value: string) => value.replace(/[^a-z0-9]/gi, '').toLowerCase();
@@ -160,21 +207,34 @@ export function cardOfferOf(record: Record<string, unknown>): {
   };
 }
 
+const scalarText = (v: unknown) => (v === undefined || typeof v === 'object' ? undefined : String(v));
+
 /**
- * The variant id a cart line is for: the product's default variant (else its first one), or the record
+ * A variant's cart key (see `api/cartKey.ts`): its variant id when it has one, else its UPC
+ * (new backend), else a generic id from older rows.
+ */
+export function variantCartKeyOf(variant: Record<string, unknown>): string | undefined {
+  const variantId = scalarText(cardNestedValue(variant, VARIANT_ID_NAMES));
+  if (variantId) return toCartKey('variantId', variantId);
+  const upc = scalarText(cardNestedValue(variant, UPC_NAMES));
+  if (upc) return toCartKey('upc', upc);
+  const id = scalarText(cardNestedValue(variant, LEGACY_ID_NAMES));
+  return id ? toCartKey('variantId', id) : undefined;
+}
+
+/**
+ * The cart key a product's cart line is for: its default variant (else its first one), or the record
  * itself when it has no `variants` (a row that already is a variant).
  */
-export function cartVariantIdOf(record: Record<string, unknown>): string | undefined {
+export function cartKeyOf(record: Record<string, unknown>): string | undefined {
   const variants = Array.isArray(record.variants)
     ? record.variants.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
     : [];
-  const source = variants.find((v) => v.isDefault === true) ?? variants[0] ?? record;
-  const id = cardNestedValue(source, ['variantId', 'varientId', 'variant_id', 'id', '_id', 'variantCode']);
-  return id === undefined || typeof id === 'object' ? undefined : String(id);
+  return variantCartKeyOf(variants.find((v) => v.isDefault === true) ?? variants[0] ?? record);
 }
 
-/** Variant id -> its main image, from the products on screen (the cart panel's fallback picture). */
-export function variantImagesById(records: Record<string, unknown>[]): Record<string, string> {
+/** Cart key -> the variant's main image, from the products on screen (the cart panel's fallback picture). */
+export function cartImagesByKey(records: Record<string, unknown>[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const record of records) {
     const variants = Array.isArray(record.variants) ? record.variants : [record];
@@ -182,17 +242,17 @@ export function variantImagesById(records: Record<string, unknown>[]): Record<st
     for (const v of variants) {
       if (!v || typeof v !== 'object') continue;
       const variant = v as Record<string, unknown>;
-      const id = cardNestedValue(variant, ['variantId', 'varientId', 'variant_id', 'id', '_id', 'variantCode']);
-      if (id === undefined || typeof id === 'object') continue;
-      const image = typeof variant.mainImage === 'string' && variant.mainImage ? variant.mainImage : fallback;
-      if (image) out[String(id)] = image;
+      const key = variantCartKeyOf(variant);
+      if (!key) continue;
+      const image = ownImageUrlOf(variant) ?? fallback;
+      if (image) out[key] = image;
     }
   }
   return out;
 }
 
-/** Variant id -> the product card's title (brand + name + flavour + ...), so the cart and invoice match the cards. */
-export function variantTitlesById(records: Record<string, unknown>[]): Record<string, string> {
+/** Cart key -> the product card's title (brand + name + flavour + ...), so the cart and invoice match the cards. */
+export function cartTitlesByKey(records: Record<string, unknown>[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const record of records) {
     const title = productCardTitleOf(record);
@@ -200,17 +260,17 @@ export function variantTitlesById(records: Record<string, unknown>[]): Record<st
     const variants = Array.isArray(record.variants) ? record.variants : [record];
     for (const v of variants) {
       if (!v || typeof v !== 'object') continue;
-      const id = cardNestedValue(v as Record<string, unknown>, ['variantId', 'varientId', 'variant_id', 'id', '_id', 'variantCode']);
-      if (id === undefined || typeof id === 'object') continue;
-      out[String(id)] = title;
+      const key = variantCartKeyOf(v as Record<string, unknown>);
+      if (key) out[key] = title;
     }
   }
   return out;
 }
 
 /** A column meant to hold a picture, judged by its field or heading (e.g. "Image"). */
-export const isImageColumn = (c: { field: string; displayName: string }) =>
-  /image|photo|picture|thumbnail/i.test(`${c.field} ${c.displayName}`);
+export function isImageColumn(c: { field: string; displayName: string }) {
+  return /image|photo|picture|thumbnail/i.test(`${c.field} ${c.displayName}`);
+}
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 

@@ -3,7 +3,17 @@ import { IconPlus, IconTrash } from '@tabler/icons-react';
 import type { FormFieldDef } from '../../api/blueprint';
 import ExistingImages from './ExistingImages';
 import FormField from './FormField';
-import { newGroupItem, removeRowImage, rowImages, ruleOf, type FieldValue, type FormErrors, type GroupItem } from './formRules';
+import { UPC_NAMES } from '../../api/cartKey';
+import {
+  newGroupItem,
+  removeRowImage,
+  ROW_IMAGES,
+  rowImages,
+  ruleOf,
+  type FieldValue,
+  type FormErrors,
+  type GroupItem,
+} from './formRules';
 
 interface RepeatableGroupFieldProps {
   group: FormFieldDef;
@@ -12,21 +22,39 @@ interface RepeatableGroupFieldProps {
   disabled?: boolean;
   /** Omit the group title when the surrounding card already shows it. */
   hideLabel?: boolean;
+  /** `nonrepeatableGroup`: exactly one row, no numbering, remove or add buttons. */
+  single?: boolean;
+  /** Edit form: rows loaded from the server keep their locked fields (UPC, `editable: false`) read-only. */
+  editing?: boolean;
   onChange: (items: GroupItem[]) => void;
+  /** Handles the trash button instead of dropping the row locally (e.g. to DELETE it on the server first). */
+  onRemoveRow?: (index: number) => void;
+  /** Row whose removal is in flight: its button spins, the others wait. */
+  removingIndex?: number;
 }
 
 /** What picking a file does to the images a row already has (the backend's update rules). */
+/** UPC identifies a saved variant, so it can't change once the variant exists. */
+const isUpcField = (f: FormFieldDef) => UPC_NAMES.some((n) => n.toLowerCase() === f.field.toLowerCase());
+
+/** A row that came from the server (loaded rows always carry their current images, even when empty). */
+const isSavedRow = (item: GroupItem) => item[ROW_IMAGES] !== undefined;
+
 const fileNote = (f: FormFieldDef) =>
   ruleOf(f).multiple ? 'New files are added to the current images.' : 'A new file replaces the current image.';
 
-/** A list of child-field rows (e.g. sizes/variants) with add and remove. */
+/** A list of child-field rows (e.g. sizes/variants) with add and remove; or, with `single`, one fixed row. */
 export default function RepeatableGroupField({
   group,
   items,
   errors,
   disabled,
   hideLabel,
+  single,
+  editing,
   onChange,
+  onRemoveRow,
+  removingIndex,
 }: RepeatableGroupFieldProps) {
   const rule = ruleOf(group);
   const min = Number(rule.minItems) || 0;
@@ -59,7 +87,7 @@ export default function RepeatableGroupField({
       field={c}
       value={(item[c.field] ?? (c.fieldType === 'fileUpload' ? null : '')) as FieldValue}
       error={errors[`${group.field}.${i}.${c.field}`]}
-      disabled={disabled}
+      disabled={disabled || (editing && isSavedRow(item) && (c.editable === false || isUpcField(c)))}
       note={note}
       onChange={(v) => setChild(i, c.field, v)}
     />
@@ -77,23 +105,27 @@ export default function RepeatableGroupField({
       {items.map((item, i) => {
         const current = rowImages(item);
         return (
-          <Paper key={i} withBorder p="sm" radius="md">
-            <Group justify="space-between" mb="xs">
-              <Text size="xs" c="dimmed">
-                #{i + 1}
-              </Text>
-              <Tooltip label="Remove">
-                <ActionIcon
-                  variant="subtle"
-                  color="red"
-                  aria-label="Remove"
-                  disabled={disabled || items.length <= min}
-                  onClick={() => onChange(items.filter((_, j) => j !== i))}
-                >
-                  <IconTrash size={16} />
-                </ActionIcon>
-              </Tooltip>
-            </Group>
+          // A single group sits straight in its card; repeatable rows each get a numbered box.
+          <Paper key={i} withBorder={!single} p={single ? 0 : 'sm'} radius="md">
+            {!single && (
+              <Group justify="space-between" mb="xs">
+                <Text size="xs" c="dimmed">
+                  #{i + 1}
+                </Text>
+                <Tooltip label="Remove">
+                  <ActionIcon
+                    variant="subtle"
+                    color="red"
+                    aria-label="Remove"
+                    loading={removingIndex === i}
+                    disabled={disabled || items.length <= min || (removingIndex !== undefined && removingIndex !== i)}
+                    onClick={() => (onRemoveRow ? onRemoveRow(i) : onChange(items.filter((_, j) => j !== i)))}
+                  >
+                    <IconTrash size={16} />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+            )}
 
             <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
               {fieldChildren.map((c) => childInput(item, i, c))}
@@ -132,17 +164,19 @@ export default function RepeatableGroupField({
         </Text>
       )}
 
-      <Group>
-        <Button
-          variant="light"
-          size="xs"
-          leftSection={<IconPlus size={14} />}
-          disabled={disabled || items.length >= max}
-          onClick={() => onChange([...items, newGroupItem(group)])}
-        >
-          {group.addButtonLabel || 'Add'}
-        </Button>
-      </Group>
+      {!single && (
+        <Group>
+          <Button
+            variant="light"
+            size="xs"
+            leftSection={<IconPlus size={14} />}
+            disabled={disabled || items.length >= max}
+            onClick={() => onChange([...items, newGroupItem(group)])}
+          >
+            {group.addButtonLabel || 'Add'}
+          </Button>
+        </Group>
+      )}
     </Stack>
   );
 }

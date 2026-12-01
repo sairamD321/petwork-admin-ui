@@ -90,8 +90,10 @@ export interface FormFieldDef {
   toolTip?: string;
   placeholder?: string;
   editable?: boolean;
-  /** Options endpoint for dropdowns. */
+  /** Options endpoint for dropdowns; `staticDropDownValues` is used when empty. */
   api?: string;
+  /** Fixed dropdown options, read with `dropdownCode` / `dropdownValue` like rows from `api`. */
+  staticDropDownValues?: Record<string, string>[];
   values?: { radioValue: string }[];
   /** e.g. ` field.petType =='Cat' && field.productType == 'Food'` */
   visibilityCriteria?: string;
@@ -109,10 +111,15 @@ export interface EditFormBlueprint {
   /** Heading shown at the top of the form. */
   displayName?: string;
   editForm: FormFieldDef[];
-  /** POST target for new records (multipart). */
+  /** Save target: POST for new records, PATCH for edited ones. */
   createApi?: string;
-  /** GET (prefill) and PATCH (save) target for existing records, contains `{recordId}`. */
+  /** GET target for prefilling an existing record, contains `{recordId}`. Never written to. */
   dataApi?: string;
+  /**
+   * DELETE target for one loaded group row (e.g. a transfer cart line), contains `{recordId}`;
+   * the id is the row's `mappings.recordId` field. Rows added in the form are just dropped.
+   */
+  deleteApi?: string;
   refreshOnSave?: boolean;
   resetButton?: boolean;
   mappings?: Record<string, string>;

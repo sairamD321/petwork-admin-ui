@@ -3,7 +3,7 @@ import type { FormFieldDef } from '../../api/blueprint';
 import ExistingImages from './ExistingImages';
 import FormField from './FormField';
 import { isWideField } from './formLayout';
-import type { GroupItem } from './formRules';
+import { isGroupField, isSingleGroup, type GroupItem } from './formRules';
 import RepeatableGroupField from './RepeatableGroupField';
 import type { useBlueprintForm } from './useBlueprintForm';
 
@@ -13,6 +13,13 @@ interface SectionFieldsProps {
   editing: boolean;
   /** Narrow columns stack every field full width. */
   narrow?: boolean;
+}
+
+/** The index in `group` of the row being removed (`removingRow` is `group.index`). */
+function removingIndexOf(removingRow: string | null, group: string): number | undefined {
+  if (!removingRow?.startsWith(`${group}.`)) return undefined;
+  const index = Number(removingRow.slice(group.length + 1));
+  return Number.isInteger(index) ? index : undefined;
 }
 
 /** The inputs of one form card. */
@@ -27,14 +34,18 @@ export default function SectionFields({ fields, form, editing, narrow }: Section
 
         return (
           <Grid.Col key={`${f.field}-${i}`} span={span}>
-            {f.fieldType === 'repeatableGroup' ? (
+            {isGroupField(f) ? (
               <RepeatableGroupField
                 group={f}
                 items={(form.values[f.field] as GroupItem[]) ?? []}
                 errors={form.errors}
                 disabled={locked}
                 hideLabel
+                single={isSingleGroup(f)}
+                editing={editing}
                 onChange={(items) => form.setValue(f.field, items)}
+                onRemoveRow={(index) => void form.removeRow(f.field, index)}
+                removingIndex={removingIndexOf(form.removingRow, f.field)}
               />
             ) : (
               <Stack gap="sm">
