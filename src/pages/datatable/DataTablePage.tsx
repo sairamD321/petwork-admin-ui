@@ -3,7 +3,15 @@ import { IconAlertCircle } from '@tabler/icons-react';
 import { createElement, lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { recordIdOf, type BlueprintAction } from '../../api/blueprint';
 import { deleteRecord, type DataRecord } from '../../api/records';
-import { actionIcon, actionLabel, isCartNamed, isDeleteAction, isEditAction, isViewAction } from './actionDisplay';
+import {
+  actionIcon,
+  actionLabel,
+  isBillAction,
+  isCartNamed,
+  isDeleteAction,
+  isEditAction,
+  isViewAction,
+} from './actionDisplay';
 import CartDrawer from './CartDrawer';
 import titleClasses from './PageTitle.module.css';
 import { cartKeyOf, cartImagesByKey, cartTitlesByKey } from './cellValue';
@@ -15,6 +23,7 @@ import { useDataTable } from './useDataTable';
 // The form is only downloaded the first time someone opens it.
 const BlueprintFormPage = lazy(() => import('../form/BlueprintFormPage'));
 const ProductViewPage = lazy(() => import('./ProductViewPage'));
+const BillModal = lazy(() => import('./BillModal'));
 
 interface DataTablePageProps {
   title: string;
@@ -35,6 +44,13 @@ interface OpenForm {
 interface OpenView {
   action: BlueprintAction;
   cartKey: string;
+}
+
+/** An order's bill opened by a "View bill" action. */
+interface OpenBill {
+  dataApi: string;
+  recordId: string;
+  title: string;
 }
 
 interface PendingDelete {
@@ -76,6 +92,7 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
   const [form, setForm] = useState<OpenForm | null>(null);
   const [view, setView] = useState<OpenView | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [bill, setBill] = useState<OpenBill | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -136,7 +153,13 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
 
   function onRowAction(a: BlueprintAction, record: DataRecord, name: string) {
     const recordId = recordIdOf(blueprint?.mappings, record);
-    if (isViewAction(a)) {
+    if (isBillAction(a)) {
+      // An order's bill: GET {dataApi} with the record id (never the product page, which wants a product).
+      if (recordId && a.dataApi) {
+        const recordName = name && name !== '—' ? name : recordId;
+        setBill({ dataApi: a.dataApi, recordId, title: `${actionLabel(a)} · ${recordName}` });
+      }
+    } else if (isViewAction(a)) {
       const cartKey = cartKeyOf(record);
       if (cartKey) openView({ action: a, cartKey });
     } else if (isDeleteAction(a) && recordId) {
@@ -297,6 +320,12 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
       )}
 
       {cartDrawer}
+
+      {bill && (
+        <Suspense fallback={null}>
+          <BillModal dataApi={bill.dataApi} recordId={bill.recordId} title={bill.title} onClose={() => setBill(null)} />
+        </Suspense>
+      )}
 
       {pendingDelete && (
         <ConfirmDeleteModal

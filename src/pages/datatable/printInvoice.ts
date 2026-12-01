@@ -1,4 +1,5 @@
 import { currency, type CartSummary } from './cartSummary';
+import type { Customer } from './customer';
 import logoUrl from '../../assets/petwork-logo-bw.png';
 
 const esc = (value: unknown) =>
@@ -9,10 +10,21 @@ function invoiceNumber(date: Date) {
   return `INV-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
-function invoiceHtml(summary: CartSummary, paymentMode: string): string {
-  const now = new Date();
+/** `9876543210` → `98765 43210`, easier to read back off a receipt. */
+const formatMobile = (m: string) => (/^\d{10}$/.test(m) ? `${m.slice(0, 5)} ${m.slice(5)}` : m);
+
+/** The receipt as a full HTML page (also used for the on-screen bill preview). */
+export function invoiceHtml(
+  summary: CartSummary,
+  customer: Customer,
+  paymentMode: string,
+  orderNumber?: string,
+  orderDate?: Date,
+): string {
+  const now = orderDate ?? new Date();
   const date = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(now);
-  const number = invoiceNumber(now);
+  // The backend's order number when the order was placed, else one made from the time.
+  const number = orderNumber || invoiceNumber(now);
   const logo = new URL(logoUrl, window.location.href).href;
 
   const pct = (mrp: number, price: number) => (mrp > price && mrp > 0 ? Math.round(((mrp - price) / mrp) * 100) : 0);
@@ -79,6 +91,9 @@ function invoiceHtml(summary: CartSummary, paymentMode: string): string {
   .head .no { font-size: 9px; }
 
   .meta { font-size: 10.5px; }
+  .customer { display: grid; grid-template-columns: auto 1fr; column-gap: 6px; row-gap: 1px; font-size: 10.5px; }
+  .customer dt { font-weight: 700; }
+  .customer dd { margin: 0; overflow-wrap: anywhere; }
 
   body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
@@ -113,6 +128,8 @@ function invoiceHtml(summary: CartSummary, paymentMode: string): string {
   .payment b { text-transform: uppercase; }
   .foot { text-align: center; font-size: 9.5px; }
   tr { page-break-inside: avoid; }
+  /* On screen (the bill preview) the receipt sits centred with some air; printing is unchanged. */
+  @media screen { body { margin: 16px auto; } }
 </style></head>
 <body>
   <div class="head">
@@ -122,6 +139,12 @@ function invoiceHtml(summary: CartSummary, paymentMode: string): string {
   <div class="rule solid"></div>
 
   <div class="meta">Date: ${esc(date)}</div>
+  <div class="rule"></div>
+
+  <dl class="customer">
+    <dt>Customer:</dt><dd>${esc(customer.name)}</dd>
+    <dt>Mobile:</dt><dd>${esc(formatMobile(customer.mobile))}</dd>
+  </dl>
   <div class="rule"></div>
 
   <table class="bill">
@@ -187,7 +210,13 @@ function shortenLongNames(doc: Document) {
  * Opens the browser's print dialog with the invoice. It is laid out in a hidden frame, so the app
  * itself never changes and nothing but the invoice is printed.
  */
-export function printInvoice(summary: CartSummary, paymentMode = 'Cash on delivery') {
+export function printInvoice(
+  summary: CartSummary,
+  customer: Customer,
+  paymentMode = 'CASH',
+  orderNumber?: string,
+  orderDate?: Date,
+) {
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
   Object.assign(frame.style, { position: 'fixed', right: '0', bottom: '0', width: '0', height: '0', border: '0' });
@@ -213,6 +242,6 @@ export function printInvoice(summary: CartSummary, paymentMode = 'Cash on delive
     win.print();
   };
 
-  frame.srcdoc = invoiceHtml(summary, paymentMode);
+  frame.srcdoc = invoiceHtml(summary, customer, paymentMode, orderNumber, orderDate);
   document.body.appendChild(frame);
 }

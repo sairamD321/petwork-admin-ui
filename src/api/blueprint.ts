@@ -131,9 +131,21 @@ export function resolveApiPath(path: string): string {
   return withVersion.startsWith('/') ? withVersion : `/${withVersion}`;
 }
 
-/** Fills `{recordId}` in a blueprint path and resolves it. */
+/**
+ * A single record's URL: the id fills the path's placeholder (`orders/api/orders/{Id}`), or, when the path
+ * has none, is added to its end (`orders/api/orders/` -> `orders/api/orders/<recordId>`).
+ */
+export function recordUrl(path: string, recordId: string): string {
+  if (/\{(?!version\})[^{}]+\}/i.test(path)) return resolveRecordPath(path, recordId);
+  return `${resolveApiPath(path).replace(/\/+$/, '')}/${encodeURIComponent(recordId)}`;
+}
+
+/**
+ * Fills the record's id into a blueprint path and resolves it. Every placeholder except `{version}` is the
+ * record id, whatever the blueprint calls it: `{recordId}`, `{id}`, `{Id}`, `{orderId}`...
+ */
 export function resolveRecordPath(path: string, recordId: string): string {
-  return resolveApiPath(path.replaceAll('{recordId}', encodeURIComponent(recordId)));
+  return resolveApiPath(path.replace(/\{(?!version\})[^{}]+\}/gi, encodeURIComponent(recordId)));
 }
 
 /** The value of the record field the blueprint's `mappings.recordId` points at. */

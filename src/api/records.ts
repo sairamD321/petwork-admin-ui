@@ -1,4 +1,4 @@
-import { resolveApiPath, resolveRecordPath } from './blueprint';
+import { recordUrl, resolveApiPath, resolveRecordPath } from './blueprint';
 import { shareInFlight } from './cache';
 import { LEGACY_ID_NAMES, parseCartKey, toCartKey, UPC_NAMES, VARIANT_ID_NAMES } from './cartKey';
 import { apiRequest } from './client';
@@ -165,6 +165,8 @@ export interface CartItem {
 
 /** The saved cart: its lines, plus any bill amounts the backend works out itself. */
 export interface Cart {
+  /** The cart's id, sent when the order is placed (`cartId` in the response). */
+  cartId?: string;
   items: CartItem[];
   /** e.g. { deliveryCharge: 25, handlingCharge: 2 } when present in the response. */
   charges: { label: string; amount: number }[];
@@ -265,7 +267,11 @@ const CHARGE_LABELS: Record<string, string> = {
  * variant id (`variantId`, or `variant.id`) or a UPC, and a quantity, as a line; bill amounts are read off the top.
  */
 export async function fetchCart(cartApi: string): Promise<Cart> {
-  const body = await apiRequest<unknown>(resolveApiPath(cartApi));
+  return parseCart(await apiRequest<unknown>(resolveApiPath(cartApi)));
+}
+
+/** A cart (or a placed order, which has the same lines) from any response shape; see `fetchCart`. */
+export function parseCart(body: unknown): Cart {
   const items: CartItem[] = [];
   const visit = (node: unknown, depth: number) => {
     if (depth > 6 || !node || typeof node !== 'object') return;
@@ -288,7 +294,30 @@ export async function fetchCart(cartApi: string): Promise<Cart> {
     .filter((c): c is { label: string; amount: number } => c.amount !== undefined && c.amount !== 0);
   const grandTotal = num(pick(bill, ['grandTotal', 'totalAmount', 'total', 'payableAmount']));
 
-  return { items, charges, grandTotal };
+  const cartId = text(pick(bill, ['cartId', 'cartCode', 'cartNumber', 'id']));
+
+  return { cartId, items, charges, grandTotal };
+}
+
+export type PaymentMode = 'CASH';
+
+export interface CheckoutRequest {
+  cartId: string;
+  name: string;
+  mobileNumber: string;
+  paymentMode: PaymentMode;
+}
+
+/** POST /orders/api/storecart/checkout: turns the store cart into an order. Returns the backend's reply. */
+export function checkoutStoreCart(body: CheckoutRequest) {
+  return apiRequest<unknown>(resolveApiPath('orders/api/storecart/checkout'), { method: 'POST', body });
+}
+
+/** The order number in a checkout reply (`orderNumber`, `orderId`, ... at the top or under `data`), if any. */
+export function orderNumberOf(reply: unknown): string | undefined {
+  const top = isObj(reply) ? reply : {};
+  const keys = ['orderNumber', 'orderNo', 'orderCode', 'orderId', 'id'];
+  return text(pick(top, keys) ?? pick(isObj(top.data) ? top.data : undefined, keys) ?? pick(isObj(top.order) ? top.order : undefined, keys));
 }
 
 /**
@@ -298,6 +327,25 @@ export async function fetchCart(cartApi: string): Promise<Cart> {
 export function removeFromCart(createApi: string, cartKey: string) {
   const path = resolveApiPath(createApi).replace(/\/+$/, '');
   return apiRequest<unknown>(`${path}/${encodeURIComponent(parseCartKey(cartKey).value)}`, { method: 'DELETE' });
+}
+
+/** A placed order's bill: its lines and amounts (read like a cart) and the order record itself. */
+export interface OrderBill {
+  cart: Cart;
+  record: DataRecord;
+  /** The raw reply, for `orderNumberOf`. */
+  body: unknown;
+}
+
+/** GET a "View bill" action's `dataApi` for one order: `{placeholder}` filled, else the record id appended. */
+export async function fetchOrderBill(dataApi: string, recordId: string): Promise<OrderBill> {
+  const body = await apiRequest<unknown>(recordUrl(dataApi, recordId));
+  return { cart: parseCart(body), record: unwrapRecord(body), body };
+}
+
+/** The first of `keys` with a value, as text (e.g. the customer's name on an order). */
+export function textOf(o: DataRecord, keys: string[]): string | undefined {
+  return text(pick(o, keys));
 }
 
 /** DELETE a record through a row action's `dataApi`. */

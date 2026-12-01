@@ -54,6 +54,10 @@ export const isEditAction = (a: BlueprintAction) =>
   actionLabel(a).trim().toLowerCase() === 'edit' ||
   actionIcon(a) === IconPencil;
 
+/** "View bill" / receipt / invoice row actions: they GET one order through `dataApi` and show its bill. */
+export const isBillAction = (a: BlueprintAction) =>
+  !!a.dataApi && /bill|receipt|invoice/i.test(`${a.action} ${actionLabel(a)}`);
+
 /** "View" row actions GET `dataApi` (with `{variantId}` or `{upc}` filled in) and show the product page. */
 export const isViewAction = (a: BlueprintAction) => a.action.trim().toLowerCase() === 'view' && !!a.dataApi;
 
