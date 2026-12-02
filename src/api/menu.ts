@@ -15,6 +15,28 @@ export interface MenuItem {
   dataTableBlueprintUrl?: string | null;
   /** Blueprint describing the search form for that table. */
   searchBlueprintUrl?: string | null;
+  /** `true` for the Dashboard menu: a single link (no sub-menu) that opens the dashboard screen. */
+  isDashboard?: boolean;
+}
+
+const DASHBOARD_MENU = /dashboard|home/i;
+
+/**
+ * The Dashboard main menu is one link, never a sub-menu: clicking it opens the dashboard straight away.
+ * Its blueprint comes from the first sub-menu that has one (the backend sends the dashboard as a
+ * sub-menu, e.g. "Store Dashboard" for store staff, "Admin Dashboard" for admins).
+ */
+function asDashboard(item: MenuItem): MenuItem {
+  const children = item.children ?? [];
+  const source = children.find((c) => c.dataTableBlueprintUrl) ?? children[0];
+  return {
+    ...item,
+    children: [],
+    isDashboard: true,
+    path: source?.path ?? item.path,
+    dataTableBlueprintUrl: source?.dataTableBlueprintUrl ?? item.dataTableBlueprintUrl,
+    searchBlueprintUrl: source?.searchBlueprintUrl ?? item.searchBlueprintUrl,
+  };
 }
 
 // --- Backend DTOs (GET /users/api/menulinks) ---
@@ -52,7 +74,7 @@ async function loadMenu(): Promise<MenuItem[]> {
     throw new Error(res.errorMessages.join('. '));
   }
 
-  return (res?.records ?? []).map((main) => ({
+  const items: MenuItem[] = (res?.records ?? []).map((main) => ({
     id: main.mainMenuCode,
     label: main.mainMenuName,
     icon: main.icon,
@@ -66,4 +88,5 @@ async function loadMenu(): Promise<MenuItem[]> {
         searchBlueprintUrl: sub.searchBluePrintUrl,
       })),
   }));
+  return items.map((item) => (DASHBOARD_MENU.test(`${item.id} ${item.label}`) ? asDashboard(item) : item));
 }
