@@ -24,10 +24,23 @@ export interface CartSummary {
  */
 export function summarizeCart(cart: CartController, titles?: Record<string, string>): CartSummary {
   const saved = cart.load.status === 'ready' ? cart.load.cart : null;
+  return summarize(saved, (item) => cart.quantities[item.key] ?? item.quantity, titles);
+}
+
+/** A saved cart or placed order as it stands (e.g. a bill from the orders list). */
+export function summarizeSaved(saved: Cart): CartSummary {
+  return summarize(saved, (item) => item.quantity);
+}
+
+function summarize(
+  saved: Cart | null,
+  quantityOf: (item: CartItem) => number,
+  titles?: Record<string, string>,
+): CartSummary {
   const lines = (saved?.items ?? [])
     .map((item) => ({
       item: titles?.[item.key] ? { ...item, name: titles[item.key] } : item,
-      quantity: cart.quantities[item.key] ?? item.quantity,
+      quantity: quantityOf(item),
     }))
     .filter((l) => l.quantity > 0);
   const unitCount = lines.reduce((n, l) => n + l.quantity, 0);

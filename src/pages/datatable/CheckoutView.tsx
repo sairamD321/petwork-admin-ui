@@ -1,31 +1,12 @@
-import {
-  ActionIcon,
-  Badge,
-  Button,
-  Group,
-  Paper,
-  SegmentedControl,
-  SimpleGrid,
-  Stack,
-  Text,
-  TextInput,
-  ThemeIcon,
-  Tooltip,
-} from '@mantine/core';
-import { IconCash, IconCreditCard, IconMapPin, IconPlus, IconTrash } from '@tabler/icons-react';
+import { Group, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon } from '@mantine/core';
+import { IconCash, IconCreditCard, IconPhone, IconUser } from '@tabler/icons-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { BlueprintAction } from '../../api/blueprint';
-import {
-  formatAddress,
-  loadAddresses,
-  loadSelectedId,
-  saveAddresses,
-  saveSelectedId,
-  type Address,
-} from './addressBook';
+import type { PaymentMode } from '../../api/records';
 import { BillCard, ItemsCard } from './CartParts';
 import classes from './Checkout.module.css';
 import type { CartSummary } from './cartSummary';
+import { validateCustomer, type Customer } from './customer';
 import type { CartController } from './useCart';
 
 interface CheckoutViewProps {
@@ -33,18 +14,31 @@ interface CheckoutViewProps {
   cart: CartController;
   updateAction: BlueprintAction | undefined;
   fallbackImages?: Record<string, string>;
-  /** Told whenever the chosen delivery address changes (null: none yet). */
-  onAddressChange: (address: Address | null) => void;
+  /** Told whenever the customer changes: their details once name and mobile are valid, else null. */
+  onCustomerChange: (customer: Customer | null) => void;
+  /** Show every missing/invalid customer field (set after a print attempt). */
+  showCustomerErrors: boolean;
+  paymentMode: PaymentMode;
+  onPaymentModeChange: (mode: PaymentMode) => void;
 }
 
-/** Checkout: delivery address, the cart (same as the cart screen), and the payment mode. */
-export default function CheckoutView({ summary, cart, updateAction, fallbackImages, onAddressChange }: CheckoutViewProps) {
+/** Checkout: customer name and mobile, the cart (same as the cart screen), and the payment mode. */
+export default function CheckoutView({
+  summary,
+  cart,
+  updateAction,
+  fallbackImages,
+  onCustomerChange,
+  showCustomerErrors,
+  paymentMode,
+  onPaymentModeChange,
+}: CheckoutViewProps) {
   return (
     <Stack gap="md">
-      <AddressSection onAddressChange={onAddressChange} />
+      <CustomerSection onCustomerChange={onCustomerChange} showErrors={showCustomerErrors} />
       <ItemsCard summary={summary} cart={cart} updateAction={updateAction} fallbackImages={fallbackImages} title="Order items" />
       <BillCard summary={summary} />
-      <PaymentSection />
+      <PaymentSection value={paymentMode} onChange={onPaymentModeChange} />
     </Stack>
   );
 }
@@ -70,7 +64,7 @@ function SectionHeader({ icon, title, subtitle, right }: { icon: ReactNode; titl
   );
 }
 
-/** A selectable card with a round radio mark (address or payment mode). */
+/** A selectable card with a round radio mark (payment mode). */
 function ChoiceCard({ active, onSelect, children, extra }: {
   active: boolean;
   onSelect: () => void;
@@ -100,207 +94,91 @@ function ChoiceCard({ active, onSelect, children, extra }: {
   );
 }
 
-// ---------- Delivery address ----------
+// ---------- Customer ----------
 
-const EMPTY_FORM = { tag: 'Home' as Address['tag'], name: '', phone: '', line1: '', line2: '', city: '', state: '', pincode: '' };
-type AddressForm = typeof EMPTY_FORM;
+/**
+ * The customer's name and mobile number (both required). Errors show once a field is left, or once
+ * someone tries to print; the parent hears the customer only while both are valid.
+ */
+function CustomerSection({
+  onCustomerChange,
+  showErrors,
+}: {
+  onCustomerChange: (customer: Customer | null) => void;
+  showErrors: boolean;
+}) {
+  const [customer, setCustomer] = useState<Customer>({ name: '', mobile: '' });
+  const [touched, setTouched] = useState<Partial<Record<keyof Customer, boolean>>>({});
+  const errors = validateCustomer(customer);
+  const valid = Object.keys(errors).length === 0;
 
-function validate(f: AddressForm): Partial<Record<keyof AddressForm, string>> {
-  const errors: Partial<Record<keyof AddressForm, string>> = {};
-  if (!f.name.trim()) errors.name = 'Enter the full name';
-  if (!/^\d{10}$/.test(f.phone.trim())) errors.phone = 'Enter a 10-digit phone number';
-  if (!f.line1.trim()) errors.line1 = 'Enter the house / street';
-  if (!f.city.trim()) errors.city = 'Enter the city';
-  if (!f.state.trim()) errors.state = 'Enter the state';
-  if (!/^\d{6}$/.test(f.pincode.trim())) errors.pincode = 'Enter a 6-digit pincode';
-  return errors;
-}
+  useEffect(() => {
+    onCustomerChange(valid ? { name: customer.name.trim(), mobile: customer.mobile } : null);
+  }, [valid, customer.name, customer.mobile, onCustomerChange]);
 
-function AddressSection({ onAddressChange }: { onAddressChange: (address: Address | null) => void }) {
-  const [addresses, setAddresses] = useState<Address[]>(loadAddresses);
-  const [selectedId, setSelectedId] = useState<string | null>(() => {
-    const saved = loadSelectedId();
-    const list = loadAddresses();
-    return list.some((a) => a.id === saved) ? saved : (list[0]?.id ?? null);
-  });
-  const [adding, setAdding] = useState(addresses.length === 0);
-  const [form, setForm] = useState<AddressForm>(EMPTY_FORM);
-  const [errors, setErrors] = useState<ReturnType<typeof validate>>({});
-
-  const selected = addresses.find((a) => a.id === selectedId) ?? null;
-  useEffect(() => onAddressChange(selected), [selected, onAddressChange]);
-
-  function select(id: string | null) {
-    setSelectedId(id);
-    saveSelectedId(id);
-  }
-
-  function update(list: Address[]) {
-    setAddresses(list);
-    saveAddresses(list);
-  }
-
-  function field(key: keyof AddressForm) {
-    return {
-      value: form[key],
-      error: errors[key],
-      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
-        const value = e.currentTarget.value;
-        setForm((f) => ({ ...f, [key]: value }));
-        setErrors((er) => ({ ...er, [key]: undefined }));
-      },
-    };
-  }
-
-  function save() {
-    const found = validate(form);
-    setErrors(found);
-    if (Object.keys(found).length > 0) return;
-    const address: Address = {
-      id: `${Date.now()}`,
-      tag: form.tag,
-      name: form.name.trim(),
-      phone: form.phone.trim(),
-      line1: form.line1.trim(),
-      line2: form.line2.trim() || undefined,
-      city: form.city.trim(),
-      state: form.state.trim(),
-      pincode: form.pincode.trim(),
-    };
-    update([...addresses, address]);
-    select(address.id);
-    setForm(EMPTY_FORM);
-    setAdding(false);
-  }
-
-  function remove(id: string) {
-    const list = addresses.filter((a) => a.id !== id);
-    update(list);
-    if (selectedId === id) select(list[0]?.id ?? null);
-    if (list.length === 0) setAdding(true);
-  }
+  const errorOf = (key: keyof Customer) => ((touched[key] || showErrors) && errors[key]) || undefined;
 
   return (
     <Paper radius="lg" p="md" withBorder>
-      <SectionHeader
-        icon={<IconMapPin size={24} />}
-        title="Delivery address"
-        subtitle={addresses.length > 0 ? 'Choose where to deliver' : 'Add an address to deliver to'}
-        right={
-          addresses.length > 0 && !adding ? (
-            <Button size="xs" variant="light" color="indigo" leftSection={<IconPlus size={14} />} onClick={() => setAdding(true)}>
-              Add new
-            </Button>
-          ) : undefined
-        }
-      />
-
-      {addresses.length > 0 && (
-        <Stack gap="sm" role="radiogroup" aria-label="Saved addresses">
-          {addresses.map((a) => (
-            <ChoiceCard
-              key={a.id}
-              active={a.id === selectedId}
-              onSelect={() => select(a.id)}
-              extra={
-                <Tooltip label="Remove address" withArrow>
-                  <ActionIcon
-                    variant="subtle"
-                    color="gray"
-                    aria-label="Remove address"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      remove(a.id);
-                    }}
-                  >
-                    <IconTrash size={16} />
-                  </ActionIcon>
-                </Tooltip>
-              }
-            >
-              <Group gap={6} mb={2}>
-                <Badge size="xs" radius="sm" variant="light" color="indigo">
-                  {a.tag}
-                </Badge>
-                <Text size="sm" fw={600}>
-                  {a.name}
-                </Text>
-                <Text size="xs" c="dimmed">
-                  {a.phone}
-                </Text>
-              </Group>
-              <Text size="sm" c="gray.7" lineClamp={2}>
-                {formatAddress(a)}
-              </Text>
-            </ChoiceCard>
-          ))}
-        </Stack>
-      )}
-
-      {adding && (
-        <Stack gap="sm" mt={addresses.length > 0 ? 'md' : 0} className={classes.form}>
-          <SegmentedControl
-            size="xs"
-            color="indigo"
-            data={['Home', 'Work', 'Other']}
-            value={form.tag}
-            onChange={(tag) => setForm((f) => ({ ...f, tag: tag as Address['tag'] }))}
-          />
-          <SimpleGrid cols={2} spacing="sm">
-            <TextInput label="Full name" withAsterisk {...field('name')} />
-            <TextInput label="Phone" withAsterisk inputMode="numeric" maxLength={10} {...field('phone')} />
-          </SimpleGrid>
-          <TextInput label="House / flat / street" withAsterisk {...field('line1')} />
-          <TextInput label="Area / landmark" {...field('line2')} />
-          <SimpleGrid cols={3} spacing="sm">
-            <TextInput label="City" withAsterisk {...field('city')} />
-            <TextInput label="State" withAsterisk {...field('state')} />
-            <TextInput label="Pincode" withAsterisk inputMode="numeric" maxLength={6} {...field('pincode')} />
-          </SimpleGrid>
-          <Group justify="flex-end" gap="xs">
-            {addresses.length > 0 && (
-              <Button
-                variant="default"
-                size="sm"
-                onClick={() => {
-                  setAdding(false);
-                  setForm(EMPTY_FORM);
-                  setErrors({});
-                }}
-              >
-                Cancel
-              </Button>
-            )}
-            <Button size="sm" color="indigo" onClick={save}>
-              Save address
-            </Button>
-          </Group>
-        </Stack>
-      )}
+      <SectionHeader icon={<IconUser size={24} />} title="Customer details" subtitle="Printed on the receipt" />
+      <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="sm">
+        <TextInput
+          label="Customer name"
+          placeholder="e.g. Ravi Kumar"
+          withAsterisk
+          autoComplete="off"
+          maxLength={60}
+          leftSection={<IconUser size={16} />}
+          value={customer.name}
+          error={errorOf('name')}
+          onChange={(e) => {
+            const name = e.currentTarget.value;
+            setCustomer((c) => ({ ...c, name }));
+          }}
+          onBlur={() => setTouched((t) => ({ ...t, name: true }))}
+        />
+        <TextInput
+          label="Mobile number"
+          placeholder="10-digit number"
+          withAsterisk
+          type="tel"
+          inputMode="numeric"
+          autoComplete="off"
+          leftSection={<IconPhone size={16} />}
+          value={customer.mobile}
+          error={errorOf('mobile')}
+          // Digits only, at most 10: spaces are dropped, and so is a pasted "+91" / "0" prefix.
+          onChange={(e) => {
+            const digits = e.currentTarget.value.replace(/\D/g, '');
+            const mobile = (digits.length > 10 ? digits.replace(/^(91|0)/, '') : digits).slice(0, 10);
+            setCustomer((c) => ({ ...c, mobile }));
+          }}
+          onBlur={() => setTouched((t) => ({ ...t, mobile: true }))}
+        />
+      </SimpleGrid>
     </Paper>
   );
 }
 
 // ---------- Payment mode ----------
 
-function PaymentSection() {
-  // Only cash on delivery for now; more modes can be added to this list later.
-  const [mode, setMode] = useState('cod');
+/** Only CASH for now; more modes can be added here (and to `PaymentMode`) later. */
+function PaymentSection({ value, onChange }: { value: PaymentMode; onChange: (mode: PaymentMode) => void }) {
   return (
     <Paper radius="lg" p="md" withBorder>
       <SectionHeader icon={<IconCreditCard size={24} />} title="Payment mode" subtitle="How the customer will pay" />
       <Stack gap="sm" role="radiogroup" aria-label="Payment mode">
-        <ChoiceCard active={mode === 'cod'} onSelect={() => setMode('cod')}>
+        <ChoiceCard active={value === 'CASH'} onSelect={() => onChange('CASH')}>
           <Group gap="sm" wrap="nowrap">
             <ThemeIcon size={32} radius="md" variant="light" color="green">
               <IconCash size={18} />
             </ThemeIcon>
             <div>
               <Text size="sm" fw={600}>
-                Cash on delivery
+                CASH
               </Text>
               <Text size="xs" c="dimmed">
-                Pay in cash when the order arrives
+                Paid in cash at the counter
               </Text>
             </div>
           </Group>
