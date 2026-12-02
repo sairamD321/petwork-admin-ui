@@ -1,7 +1,7 @@
 import { recordUrl, resolveApiPath, resolveRecordPath } from './blueprint';
 import { shareInFlight } from './cache';
 import { LEGACY_ID_NAMES, parseCartKey, toCartKey, UPC_NAMES, VARIANT_ID_NAMES } from './cartKey';
-import { apiRequest } from './client';
+import { ApiError, apiRequest } from './client';
 import { productCardTitleOf } from '../pages/datatable/cellValue';
 
 /** A row from a blueprint's `dataApi`; its shape is described by the blueprint's columns. */
@@ -156,6 +156,8 @@ export interface CartItem {
   key: string;
   quantity: number;
   name?: string;
+  /** The variant's own name (e.g. "Chicken & Rice 3kg"), printed on bills in place of the product title. */
+  variantName?: string;
   size?: string;
   /** Price of one unit. */
   price?: number;
@@ -221,6 +223,16 @@ function findImage(node: unknown, underImageKey = false, depth = 0): string | un
   return undefined;
 }
 
+const VARIANT_NAME_KEYS = ['variantName', 'variantTitle', 'variantDisplayName', 'productVariantName', 'skuName', 'itemName'];
+
+/** The line's variant name: a variant-named field on the line, else the nested `variant`'s own name. */
+function variantNameOf(o: Obj, variant: Obj | undefined): string | undefined {
+  const direct = text(pick(o, VARIANT_NAME_KEYS) ?? pick(variant, [...VARIANT_NAME_KEYS, 'name', 'title', 'displayName']));
+  if (direct?.trim()) return direct.trim();
+  const key = Object.keys(o).find((k) => /(variant|sku|item).*(name|title)/i.test(k) && typeof o[k] === 'string' && o[k]);
+  return key ? String(o[key]).trim() : undefined;
+}
+
 /** A cart line from one response object, looking in it and its nested `variant` / `product`. */
 function toCartItem(o: Obj): CartItem | undefined {
   const variant = isObj(o.variant) ? o.variant : undefined;
@@ -245,6 +257,7 @@ function toCartItem(o: Obj): CartItem | undefined {
     quantity,
     // Same title as the product cards (brand + name + flavour + ...), else the plain name.
     name: productCardTitleOf(o) || text(from(['productName', 'name', 'title', 'displayName'])),
+    variantName: variantNameOf(o, variant),
     size,
     price: num(from(['finalPrice', 'unitPrice', 'sellingPrice', 'salePrice', 'price'])),
     mrp: num(from(['mrp', 'mrpPrice', 'maximumRetailPrice'])),
@@ -299,7 +312,81 @@ export function parseCart(body: unknown): Cart {
   return { cartId, items, charges, grandTotal };
 }
 
-export type PaymentMode = 'CASH';
+export type PaymentMode = 'CASH' | 'ONLINE';
+
+/** The UPI QR an ONLINE checkout replies with, for the customer to scan and pay. */
+export interface UpiQr {
+  imageUrl: string;
+  amount?: number;
+  /** When the QR stops working, as epoch milliseconds. */
+  expiresAt?: number;
+}
+
+/**
+ * The keys an order just placed can be fetched by, from the checkout reply: its id first (`orderId`,
+ * `id`), then its order number. Used to watch an ONLINE order's payment.
+ */
+export function orderKeysOf(reply: unknown): string[] {
+  const top = isObj(reply) ? reply : {};
+  const scopes = [top, isObj(top.data) ? top.data : undefined, isObj(top.order) ? top.order : undefined];
+  const keys = ['orderId', 'id', '_id', 'orderNumber', 'orderNo'].flatMap((k) => scopes.map((o) => text(o?.[k])));
+  return [...new Set(keys.filter((k): k is string => !!k?.trim()))];
+}
+
+/** Payment statuses that mean the customer has paid. */
+export const isPaidStatus = (status?: string) => !!status && /^(paid|success(ful)?|captured|completed?)$/i.test(status.trim());
+
+/** What one payment check found: the status, and the key the order was found by (`undefined`: none worked). */
+export interface PaymentCheck {
+  status?: string;
+  key?: string;
+  /** Keys the backend rejected (404 / 400 / 422): not worth asking for again. */
+  badKeys: string[];
+}
+
+/**
+ * GET the order (`orders/api/orders/{key}`, the same order the Walk-in Orders bill reads) and read its
+ * payment status (`paymentStatus`, or `payment.status`). Keys are tried in turn only until one works;
+ * the caller then keeps using just that key, so each later check is a single request.
+ */
+export async function fetchOrderPaymentStatus(orderKeys: string[]): Promise<PaymentCheck> {
+  const badKeys: string[] = [];
+  for (const key of orderKeys) {
+    try {
+      const body = await apiRequest<unknown>(recordUrl('orders/api/orders/', key));
+      const r = unwrapRecord(body);
+      const payment = isObj(r.payment) ? r.payment : undefined;
+      const status = text(pick(r, ['paymentStatus', 'payment_status'])) ?? text(pick(payment, ['status', 'paymentStatus']));
+      return { status, key, badKeys };
+    } catch (err) {
+      // Not found / not accepted: drop this key. Anything else (network, 5xx): stop and retry next time.
+      const status = err instanceof ApiError ? err.status : 0;
+      if ([400, 404, 405, 422].includes(status)) badKeys.push(key);
+      else throw err;
+    }
+  }
+  return { badKeys };
+}
+
+/** POST /orders/api/orders/{orderNumber}/cancel-payment: cancels an ONLINE order's pending UPI payment. */
+export function cancelOrderPayment(orderNumber: string) {
+  return apiRequest<unknown>(resolveApiPath(`orders/api/orders/${encodeURIComponent(orderNumber)}/cancel-payment`), {
+    method: 'POST',
+  });
+}
+
+/** The `upiQr` in a checkout reply (at the top or under `data`), if it has an image. */
+export function upiQrOf(reply: unknown): UpiQr | undefined {
+  const top = isObj(reply) ? reply : {};
+  const qr = [top.upiQr, isObj(top.data) ? top.data.upiQr : undefined].find(isObj);
+  const imageUrl = qr && text(pick(qr, ['imageUrl', 'image', 'qrImageUrl', 'url']));
+  if (!qr || !imageUrl) return undefined;
+  // Seconds left is relative, so it's right even if this computer's clock is off; else the timestamp.
+  const seconds = num(qr.expiresInSeconds);
+  const at = text(qr.expiresAt) ? Date.parse(String(qr.expiresAt)) : NaN;
+  const expiresAt = seconds !== undefined ? Date.now() + seconds * 1000 : Number.isFinite(at) ? at : undefined;
+  return { imageUrl, amount: num(qr.amount), expiresAt };
+}
 
 export interface CheckoutRequest {
   cartId: string;
@@ -339,7 +426,11 @@ export interface OrderBill {
 
 /** GET a "View bill" action's `dataApi` for one order: `{placeholder}` filled, else the record id appended. */
 export async function fetchOrderBill(dataApi: string, recordId: string): Promise<OrderBill> {
-  const body = await apiRequest<unknown>(recordUrl(dataApi, recordId));
+  return orderBillFrom(await apiRequest<unknown>(recordUrl(dataApi, recordId)));
+}
+
+/** An order's bill from any reply that carries the order (the order GET, or the checkout reply). */
+export function orderBillFrom(body: unknown): OrderBill {
   return { cart: parseCart(body), record: unwrapRecord(body), body };
 }
 
@@ -383,6 +474,48 @@ export function customerOf(body: unknown): { name?: string; mobile?: string } {
 function fullNameOf(o: Obj): string | undefined {
   const full = [text(o.firstName), text(o.lastName)].filter(Boolean).join(' ');
   return full || undefined;
+}
+
+const CASHIER_KEYS = [
+  'cashierName', 'cashier', 'billedByName', 'billedBy', 'soldByName', 'soldBy', 'salesPersonName', 'salesPerson',
+  'staffName', 'employeeName', 'processedByName', 'processedBy', 'createdByName', 'createdBy',
+];
+const CASHIER_KEY = /cashier|billed.?by|sold.?by|sales.?person/i;
+/** `cashierId`, `createdByUid`...: ids, never names. */
+const ID_KEY = /(id|uid|ids)$/i;
+/** UUIDs, numbers, and long space-less tokens mixing letters and digits (e.g. `5DpyVt4ezPq...` user ids). */
+const looksLikeId = (s: string) =>
+  /^[0-9a-f-]{16,}$/i.test(s) || /^\d+$/.test(s) || (/^[A-Za-z0-9_-]{16,}$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s));
+
+/** A person's display name from a string, or an object with `name` / `fullName` / first + last name. */
+function personName(v: unknown): string | undefined {
+  if (typeof v === 'string') return v.trim() && !looksLikeId(v.trim()) ? v.trim() : undefined;
+  if (!isObj(v)) return undefined;
+  return (
+    personName(pick(v, ['name', 'fullName', 'displayName', 'cashierName', 'userName', 'username'])) ??
+    fullName(v) ??
+    personName(v.email)
+  );
+}
+
+const fullName = (o: Obj) => [text(o.firstName), text(o.lastName)].filter(Boolean).join(' ') || undefined;
+
+/** Who billed the order (cashier), from the order or the list row: `cashierName`, `cashier: { name }`, `billedBy`... */
+export function cashierOf(...sources: unknown[]): string | undefined {
+  const objs = sources.flatMap((s) => [unwrapRecord(s), isObj(s) ? s : undefined]).filter(isObj);
+  for (const o of objs) {
+    for (const k of CASHIER_KEYS) {
+      const name = personName(o[k]);
+      if (name) return name;
+    }
+  }
+  for (const o of objs) {
+    for (const [k, v] of Object.entries(o)) {
+      const name = CASHIER_KEY.test(k) && !ID_KEY.test(k) ? personName(v) : undefined;
+      if (name) return name;
+    }
+  }
+  return undefined;
 }
 
 /** DELETE a record through a row action's `dataApi`. */

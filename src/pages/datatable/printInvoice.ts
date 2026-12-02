@@ -1,4 +1,4 @@
-import { currency, type CartSummary } from './cartSummary';
+import { currency, lineName, type CartSummary } from './cartSummary';
 import type { Customer } from './customer';
 import logoUrl from '../../assets/petwork-logo-bw.png';
 
@@ -20,6 +20,7 @@ export function invoiceHtml(
   paymentMode: string,
   orderNumber?: string,
   orderDate?: Date,
+  cashier?: string,
 ): string {
   const now = orderDate ?? new Date();
   const date = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(now);
@@ -37,7 +38,7 @@ export function invoiceHtml(
       const off = pct(mrp, price);
       return `<tr>
         <td class="item">
-          <div class="name">${esc(l.item.name ?? 'Product')}</div>
+          <div class="name">${esc(lineName(l.item))}</div>
           ${l.item.size ? `<div class="size">${esc(l.item.size)}</div>` : ''}
         </td>
         <td class="qty">${l.quantity}</td>
@@ -144,6 +145,7 @@ export function invoiceHtml(
   <dl class="customer">
     <dt>Customer:</dt><dd>${esc(customer.name)}</dd>
     <dt>Mobile:</dt><dd>${esc(formatMobile(customer.mobile))}</dd>
+    ${cashier ? `<dt>Cashier:</dt><dd>${esc(cashier)}</dd>` : ''}
   </dl>
   <div class="rule"></div>
 
@@ -216,6 +218,7 @@ export function printInvoice(
   paymentMode = 'CASH',
   orderNumber?: string,
   orderDate?: Date,
+  cashier?: string,
 ) {
   const frame = document.createElement('iframe');
   frame.setAttribute('aria-hidden', 'true');
@@ -242,6 +245,6 @@ export function printInvoice(
     win.print();
   };
 
-  frame.srcdoc = invoiceHtml(summary, customer, paymentMode, orderNumber, orderDate);
+  frame.srcdoc = invoiceHtml(summary, customer, paymentMode, orderNumber, orderDate, cashier);
   document.body.appendChild(frame);
 }

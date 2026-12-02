@@ -58,6 +58,9 @@ export const isEditAction = (a: BlueprintAction) =>
 export const isBillAction = (a: BlueprintAction) =>
   !!a.dataApi && /bill|receipt|invoice/i.test(`${a.action} ${actionLabel(a)}`);
 
+/** "Print bill" row actions: the receipt goes straight to the print dialog (the others show the bill). */
+export const isPrintAction = (a: BlueprintAction) => /print/i.test(`${a.action} ${actionLabel(a)} ${a.iconName ?? ''}`);
+
 /** "View" row actions GET `dataApi` (with `{variantId}` or `{upc}` filled in) and show the product page. */
 export const isViewAction = (a: BlueprintAction) => a.action.trim().toLowerCase() === 'view' && !!a.dataApi;
 

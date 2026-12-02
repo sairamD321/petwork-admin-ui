@@ -52,3 +52,22 @@ function summarize(
   );
   return { saved, lines, unitCount, itemsTotal, charges, grandTotal };
 }
+
+/** The bill's MRP total and discounts (product discounts plus any cart-level "Discount" charge). */
+export function billTotals(summary: CartSummary) {
+  const mrpTotal = summary.lines.reduce(
+    (sum, l) => sum + Math.max(l.item.mrp ?? 0, l.item.price ?? 0) * l.quantity,
+    0,
+  );
+  const productDiscount = Math.max(0, mrpTotal - summary.itemsTotal);
+  const extraDiscount = summary.charges
+    .filter((c) => c.label === 'Discount')
+    .reduce((sum, c) => sum + Math.abs(c.amount), 0);
+  const extraCharges = summary.charges.filter((c) => c.label !== 'Discount');
+  const totalDiscount = productDiscount + extraDiscount;
+  const discountPct = mrpTotal > 0 && totalDiscount > 0 ? Math.round((totalDiscount / mrpTotal) * 100) : 0;
+  return { mrpTotal, productDiscount, extraDiscount, extraCharges, totalDiscount, discountPct };
+}
+
+/** The name to print for a bill line: the variant's name when the backend sends one. */
+export const lineName = (item: CartItem) => item.variantName || item.name || 'Product';
