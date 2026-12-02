@@ -348,6 +348,43 @@ export function textOf(o: DataRecord, keys: string[]): string | undefined {
   return text(pick(o, keys));
 }
 
+const CUSTOMER_KEY = /customer|user|buyer|client|billing|shipping|address|contact|profile/i;
+const MOBILE_KEY = /mobile|phone|contact.?(no|number)|whatsapp/i;
+const NAME_KEYS = ['customerName', 'userName', 'fullName', 'name', 'displayName'];
+
+/**
+ * The customer's name and mobile on an order. The backend may put them on the order itself
+ * (`name`, `mobileNumber`, `customerMobile`...) or nested (`customer: { name, phone }`, `user.mobileNumber`,
+ * `shippingAddress.phone`...), so this looks at the order first, then any customer-like object inside it.
+ */
+export function customerOf(body: unknown): { name?: string; mobile?: string } {
+  const record = unwrapRecord(body);
+  const queue: { node: Obj; depth: number }[] = [{ node: record, depth: 0 }];
+  if (isObj(body) && body !== record) queue.push({ node: body, depth: 0 });
+
+  let name: string | undefined;
+  let mobile: string | undefined;
+  while (queue.length && (!name || !mobile)) {
+    const { node, depth } = queue.shift()!;
+    name ??= text(pick(node, NAME_KEYS)) ?? fullNameOf(node);
+    mobile ??= Object.entries(node)
+      .filter(([k, v]) => MOBILE_KEY.test(k) && /\d{6,}/.test(String(text(v) ?? '').replace(/\D/g, '')))
+      .map(([, v]) => text(v))[0];
+    if (depth >= 3) continue;
+    for (const [k, v] of Object.entries(node)) {
+      // Only step into customer-ish objects, so product/variant names never pass for the customer's.
+      if (isObj(v) && (CUSTOMER_KEY.test(k) || depth > 0)) queue.push({ node: v, depth: depth + 1 });
+      if (Array.isArray(v) && CUSTOMER_KEY.test(k) && isObj(v[0])) queue.push({ node: v[0], depth: depth + 1 });
+    }
+  }
+  return { name, mobile };
+}
+
+function fullNameOf(o: Obj): string | undefined {
+  const full = [text(o.firstName), text(o.lastName)].filter(Boolean).join(' ');
+  return full || undefined;
+}
+
 /** DELETE a record through a row action's `dataApi`. */
 export function deleteRecord(dataApi: string, recordId: string) {
   return apiRequest<unknown>(resolveRecordPath(dataApi, recordId), { method: 'DELETE' });

@@ -1,7 +1,7 @@
 import { Alert, Button, Group, Modal, Skeleton, Stack } from '@mantine/core';
 import { IconAlertCircle, IconPrinter } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
-import { fetchOrderBill, orderNumberOf, textOf, type OrderBill } from '../../api/records';
+import { customerOf, fetchOrderBill, orderNumberOf, textOf, type OrderBill } from '../../api/records';
 import { summarizeSaved } from './cartSummary';
 import { invoiceHtml, printInvoice } from './printInvoice';
 
@@ -19,9 +19,10 @@ type Load = { status: 'loading' } | { status: 'error'; message: string } | { sta
 /** Everything the receipt needs, read off the order (names vary, so several are tried). */
 function receiptOf(bill: OrderBill, recordId: string) {
   const r = bill.record;
+  const found = customerOf(bill.body);
   const customer = {
-    name: textOf(r, ['name', 'customerName', 'customer']) ?? '—',
-    mobile: textOf(r, ['mobileNumber', 'mobile', 'phone', 'customerMobile', 'phoneNumber']) ?? '—',
+    name: found.name ?? textOf(r, ['customer']) ?? '—',
+    mobile: found.mobile ?? '—',
   };
   const paymentMode = textOf(r, ['paymentMode', 'paymentMethod', 'modeOfPayment']) ?? 'CASH';
   const orderNumber = orderNumberOf(bill.body) ?? recordId;
