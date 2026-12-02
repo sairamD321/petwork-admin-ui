@@ -7,6 +7,7 @@ import {
   actionIcon,
   actionLabel,
   isBillAction,
+  isPrintAction,
   isCartNamed,
   isDeleteAction,
   isEditAction,
@@ -51,6 +52,8 @@ interface OpenBill {
   dataApi: string;
   recordId: string;
   title: string;
+  row: DataRecord;
+  mode: 'view' | 'print';
 }
 
 interface PendingDelete {
@@ -157,7 +160,13 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
       // An order's bill: GET {dataApi} with the record id (never the product page, which wants a product).
       if (recordId && a.dataApi) {
         const recordName = name && name !== '—' ? name : recordId;
-        setBill({ dataApi: a.dataApi, recordId, title: `${actionLabel(a)} · ${recordName}` });
+        setBill({
+          dataApi: a.dataApi,
+          recordId,
+          title: `${actionLabel(a)} · ${recordName}`,
+          row: record,
+          mode: isPrintAction(a) ? 'print' : 'view',
+        });
       }
     } else if (isViewAction(a)) {
       const cartKey = cartKeyOf(record);
@@ -323,7 +332,15 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
 
       {bill && (
         <Suspense fallback={null}>
-          <BillModal dataApi={bill.dataApi} recordId={bill.recordId} title={bill.title} onClose={() => setBill(null)} />
+          <BillModal
+            key={`${bill.mode}:${bill.recordId}`}
+            dataApi={bill.dataApi}
+            recordId={bill.recordId}
+            title={bill.title}
+            row={bill.row}
+            mode={bill.mode}
+            onClose={() => setBill(null)}
+          />
         </Suspense>
       )}
 

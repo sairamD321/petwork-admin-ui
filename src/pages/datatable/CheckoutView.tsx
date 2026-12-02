@@ -1,5 +1,5 @@
 import { Group, Paper, SimpleGrid, Stack, Text, TextInput, ThemeIcon } from '@mantine/core';
-import { IconCash, IconCreditCard, IconPhone, IconUser } from '@tabler/icons-react';
+import { IconCash, IconCreditCard, IconPhone, IconQrcode, IconUser } from '@tabler/icons-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { BlueprintAction } from '../../api/blueprint';
 import type { PaymentMode } from '../../api/records';
@@ -162,27 +162,40 @@ function CustomerSection({
 
 // ---------- Payment mode ----------
 
-/** Only CASH for now; more modes can be added here (and to `PaymentMode`) later. */
+const PAYMENT_MODES: { mode: PaymentMode; label: string; hint: string; color: string; icon: ReactNode }[] = [
+  { mode: 'CASH', label: 'CASH', hint: 'Paid in cash at the counter', color: 'green', icon: <IconCash size={18} /> },
+  {
+    mode: 'ONLINE',
+    label: 'ONLINE',
+    hint: 'Customer scans a UPI QR, shown after placing the order',
+    color: 'indigo',
+    icon: <IconQrcode size={18} />,
+  },
+];
+
+/** How the customer pays: cash at the counter, or online by scanning a UPI QR. */
 function PaymentSection({ value, onChange }: { value: PaymentMode; onChange: (mode: PaymentMode) => void }) {
   return (
     <Paper radius="lg" p="md" withBorder>
       <SectionHeader icon={<IconCreditCard size={24} />} title="Payment mode" subtitle="How the customer will pay" />
       <Stack gap="sm" role="radiogroup" aria-label="Payment mode">
-        <ChoiceCard active={value === 'CASH'} onSelect={() => onChange('CASH')}>
-          <Group gap="sm" wrap="nowrap">
-            <ThemeIcon size={32} radius="md" variant="light" color="green">
-              <IconCash size={18} />
-            </ThemeIcon>
-            <div>
-              <Text size="sm" fw={600}>
-                CASH
-              </Text>
-              <Text size="xs" c="dimmed">
-                Paid in cash at the counter
-              </Text>
-            </div>
-          </Group>
-        </ChoiceCard>
+        {PAYMENT_MODES.map((m) => (
+          <ChoiceCard key={m.mode} active={value === m.mode} onSelect={() => onChange(m.mode)}>
+            <Group gap="sm" wrap="nowrap">
+              <ThemeIcon size={32} radius="md" variant="light" color={m.color}>
+                {m.icon}
+              </ThemeIcon>
+              <div>
+                <Text size="sm" fw={600}>
+                  {m.label}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {m.hint}
+                </Text>
+              </div>
+            </Group>
+          </ChoiceCard>
+        ))}
       </Stack>
     </Paper>
   );

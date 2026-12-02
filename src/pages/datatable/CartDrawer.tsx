@@ -7,16 +7,17 @@ import {
   IconPrinter,
   IconShoppingBagCheck,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { BlueprintAction } from '../../api/blueprint';
 import { notifyCartChanged } from '../../api/cartEvents';
-import { checkoutStoreCart, orderNumberOf, type PaymentMode } from '../../api/records';
+import { checkoutStoreCart, orderKeysOf, orderNumberOf, upiQrOf, type PaymentMode, type UpiQr } from '../../api/records';
 import { BillCard, CartEmpty, CartError, CartSkeleton, ItemsCard, TotalBar } from './CartParts';
 import classes from './Checkout.module.css';
 import CheckoutView from './CheckoutView';
+import UpiPayment from './UpiPayment';
 import type { Customer } from './customer';
-import { currency, summarizeCart, type CartSummary } from './cartSummary';
-import { printInvoice } from './printInvoice';
+import { currency, summarizeCart } from './cartSummary';
+import { placedBillOf, printBill, type BillDetails } from './billDetails';
 import type { CartController } from './useCart';
 
 interface CartDrawerProps {
@@ -31,17 +32,20 @@ interface CartDrawerProps {
   productTitles?: Record<string, string>;
 }
 
-type Step = 'cart' | 'checkout' | 'placed';
+type Step = 'cart' | 'checkout' | 'pay' | 'placed';
 
 /** What the "Order placed" screen shows; kept because the cart empties right after. */
 interface PlacedOrder {
   orderNumber?: string;
   name: string;
   total: number;
-  /** The bill, customer and payment mode as ordered, for printing the receipt. */
-  summary: CartSummary;
-  customer: Customer;
+  /** The receipt, read off the checkout reply like a Walk-in Orders bill. */
+  receipt: BillDetails;
   paymentMode: PaymentMode;
+  /** ONLINE orders: the UPI QR the customer scans (shown on the "Scan to pay" step). */
+  upiQr?: UpiQr;
+  /** Ids / numbers to fetch the order by, to watch its payment status. */
+  orderKeys: string[];
 }
 
 /**
@@ -61,6 +65,16 @@ export default function CartDrawer({ opened, onClose, cart, updateAction, fallba
   const summary = summarizeCart(cart, productTitles);
   const { load } = cart;
   const hasItems = summary.saved !== null && summary.lines.length > 0;
+  /** The cart and checkout screens (not the payment / order placed screens after it). */
+  const inCart = step === 'cart' || step === 'checkout';
+
+  // Paid: the QR screen closes and the "Order placed" screen (with Print receipt) takes its place.
+  const closePayment = useCallback(() => setStep('placed'), []);
+  // Payment cancelled: close the cart, and let the cart and product cards reload whatever the backend now has.
+  const paymentCancelled = useCallback(() => {
+    notifyCartChanged();
+    onClose();
+  }, [onClose]);
 
   function goToCheckout() {
     setStep('checkout');
@@ -87,11 +101,13 @@ export default function CartDrawer({ opened, onClose, cart, updateAction, fallba
         orderNumber: orderNumberOf(reply),
         name: customer.name,
         total: summary.grandTotal,
-        summary,
-        customer,
+        receipt: placedBillOf(reply, { summary, customer, paymentMode }),
         paymentMode,
+        upiQr: paymentMode === 'ONLINE' ? upiQrOf(reply) : undefined,
+        orderKeys: orderKeysOf(reply),
       });
-      setStep('placed');
+      // ONLINE: the customer scans the QR first; CASH (or no QR sent back) goes straight to "Order placed".
+      setStep(paymentMode === 'ONLINE' && upiQrOf(reply) ? 'pay' : 'placed');
       // The cart is now empty on the server: product cards, the cart count and this panel catch up.
       notifyCartChanged();
     } catch (err) {
@@ -108,7 +124,8 @@ export default function CartDrawer({ opened, onClose, cart, updateAction, fallba
       // The next time the cart opens, it starts on the cart again.
       onExitTransitionEnd={() => setStep('cart')}
       position="right"
-      size={480}
+      // Wider while the customer scans the payment QR, so the code is big and easy to read.
+      size={step === 'pay' ? 600 : 480}
       padding={0}
       withCloseButton={false}
       // Header and footer stay put; only the middle scrolls.
@@ -130,17 +147,27 @@ export default function CartDrawer({ opened, onClose, cart, updateAction, fallba
           <IconArrowLeft size={22} />
         </ActionIcon>
         <Text fw={700} size="lg">
-          {step === 'checkout' ? 'Checkout' : step === 'placed' ? 'Order placed' : 'My Cart'}
+          {step === 'checkout' ? 'Checkout' : step === 'pay' ? 'Scan to pay' : step === 'placed' ? 'Order placed' : 'My Cart'}
         </Text>
       </Group>
 
       {/* Body; key: each step slides in and starts scrolled to the top. */}
       <Box key={step} p="md" bg="var(--mantine-color-gray-0)" className={classes.step} style={{ flex: 1, overflowY: 'auto' }}>
         {step === 'placed' && placed && <OrderPlaced order={placed} onDone={onClose} />}
-        {step !== 'placed' && (load.status === 'loading' || load.status === 'idle') && <CartSkeleton />}
-        {step !== 'placed' && load.status === 'error' && <CartError message={load.message} onRetry={cart.reload} />}
-        {step !== 'placed' && summary.saved && !hasItems && <CartEmpty />}
-        {step !== 'placed' && hasItems &&
+        {step === 'pay' && placed?.upiQr && (
+          <UpiPayment
+            qr={placed.upiQr}
+            total={placed.total}
+            orderNumber={placed.orderNumber}
+            orderKeys={placed.orderKeys}
+            onPaid={closePayment}
+            onCancelled={paymentCancelled}
+          />
+        )}
+        {inCart && (load.status === 'loading' || load.status === 'idle') && <CartSkeleton />}
+        {inCart && load.status === 'error' && <CartError message={load.message} onRetry={cart.reload} />}
+        {inCart && summary.saved && !hasItems && <CartEmpty />}
+        {inCart && hasItems &&
           (step === 'checkout' ? (
             <CheckoutView
               summary={summary}
@@ -175,7 +202,7 @@ export default function CartDrawer({ opened, onClose, cart, updateAction, fallba
       )}
 
       {/* Footer: total plus Checkout, or Place order on the checkout screen. */}
-      {hasItems && step !== 'placed' && (
+      {hasItems && inCart && (
         <TotalBar total={summary.grandTotal}>
           {step === 'checkout' ? (
             <Tooltip label="Enter the customer's name and mobile number first" disabled={customer !== null} withArrow>
@@ -225,7 +252,7 @@ function OrderPlaced({ order, onDone }: { order: PlacedOrder; onDone: () => void
         </Text>
       )}
       <Text size="sm" c="dimmed">
-        {currency(order.total)} for {order.name}, paid in cash.
+        {currency(order.total)} for {order.name}, {order.paymentMode === 'ONLINE' ? 'paid online (UPI)' : 'paid in cash'}.
       </Text>
       <Stack gap="xs" mt="md" w={200}>
         <Button color="indigo" radius="md" onClick={onDone}>
@@ -236,7 +263,7 @@ function OrderPlaced({ order, onDone }: { order: PlacedOrder; onDone: () => void
           color="indigo"
           radius="md"
           leftSection={<IconPrinter size={18} />}
-          onClick={() => printInvoice(order.summary, order.customer, order.paymentMode, order.orderNumber)}
+          onClick={() => printBill(order.receipt)}
         >
           Print receipt
         </Button>
