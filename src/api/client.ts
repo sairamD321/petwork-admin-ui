@@ -59,6 +59,14 @@ function extractMessage(body: unknown, status: number): string {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return (await apiRequestWithHeaders<T>(path, options)).data;
+}
+
+/** Same as `apiRequest`, but also hands back the response headers (e.g. `X-Total-Count`). */
+export async function apiRequestWithHeaders<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<{ data: T; headers: Headers }> {
   const { method = 'GET', body, auth = true, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
 
   // FormData (file uploads) sets its own multipart Content-Type with the boundary.
@@ -111,5 +119,5 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     throw new ApiError(extractMessage(data, response.status), response.status);
   }
 
-  return data as T;
+  return { data: data as T, headers: response.headers };
 }

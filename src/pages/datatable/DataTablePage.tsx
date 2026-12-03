@@ -1,5 +1,5 @@
-import { Alert, Badge, Button, Group, Paper, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
-import { IconAlertCircle } from '@tabler/icons-react';
+import { ActionIcon, Alert, Badge, Button, Group, Paper, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
+import { IconAlertCircle, IconArrowLeft } from '@tabler/icons-react';
 import { createElement, lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { recordIdOf, type BlueprintAction } from '../../api/blueprint';
 import { deleteRecord, type DataRecord } from '../../api/records';
@@ -30,6 +30,8 @@ interface DataTablePageProps {
   title: string;
   tableBlueprintUrl: string;
   searchBlueprintUrl?: string | null;
+  /** Shows a Back button by the title (e.g. a list opened from the dashboard's "View all"). */
+  onBack?: () => void;
 }
 
 interface OpenForm {
@@ -87,7 +89,7 @@ function HeaderActionButton({ action, units = 0, onClick }: { action: BlueprintA
 const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
 
 /** Any menu page backed by a data table blueprint: header actions, records, and row actions. */
-export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprintUrl }: DataTablePageProps) {
+export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprintUrl, onBack }: DataTablePageProps) {
   const { state, reload, refresh, goToPage, pageLoading } = useDataTable(
     tableBlueprintUrl,
     searchBlueprintUrl,
@@ -272,12 +274,19 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
     // scrolls: the heading, cart button and search stay put and only the product list scrolls.
     <Stack gap="lg" style={{ height: 'calc(100dvh - 60px - 2 * var(--mantine-spacing-md))' }}>
       <Group justify="space-between" align="center" style={{ flexShrink: 0 }}>
-        <div className={titleClasses.wrap}>
-          <Title order={2} className={titleClasses.title}>
-            {title}
-          </Title>
-          <span className={titleClasses.bar} aria-hidden />
-        </div>
+        <Group gap="md" wrap="nowrap" align="center">
+          {onBack && (
+            <ActionIcon variant="default" size={44} radius="md" aria-label="Back" onClick={onBack}>
+              <IconArrowLeft size={20} />
+            </ActionIcon>
+          )}
+          <div className={titleClasses.wrap}>
+            <Title order={2} className={titleClasses.title}>
+              {title}
+            </Title>
+            <span className={titleClasses.bar} aria-hidden />
+          </div>
+        </Group>
         {headerButtons}
       </Group>
 

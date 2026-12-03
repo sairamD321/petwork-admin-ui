@@ -19,6 +19,7 @@ import titleClasses from './pages/datatable/PageTitle.module.css';
 // Split into their own chunks: only downloaded when actually shown.
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const DataTablePage = lazy(() => import('./pages/datatable/DataTablePage'));
+const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage'));
 
 /** Nothing from the API is cached, so signing out only ends the session. */
 function signOut() {
@@ -48,7 +49,7 @@ function findItem(items: MenuItem[], id: string): MenuItem | undefined {
 
 /** The page opened after signing in: the Dashboard menu item, or else the first item. */
 function findStartItem(items: MenuItem[]): MenuItem | undefined {
-  const isDashboard = (item: MenuItem) => /dashboard|home/i.test(`${item.id} ${item.label}`);
+  const isDashboard = (item: MenuItem) => !!item.isDashboard || /dashboard|home/i.test(`${item.id} ${item.label}`);
   const search = (list: MenuItem[]): MenuItem | undefined => {
     for (const item of list) {
       if (isDashboard(item)) return item;
@@ -183,7 +184,11 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
       </AppShell.Navbar>
 
       <AppShell.Main bg="light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-8))">
-        {active?.dataTableBlueprintUrl ? (
+        {active?.isDashboard ? (
+          <Suspense fallback={pageFallback}>
+            <DashboardPage key={`${active.id}:${navCount}`} title={active.label} blueprintUrl={active.dataTableBlueprintUrl} />
+          </Suspense>
+        ) : active?.dataTableBlueprintUrl ? (
           <Suspense fallback={pageFallback}>
             {/* key: any menu click, even on the current item, starts the page fresh */}
             <DataTablePage
