@@ -1,5 +1,4 @@
 import {
-  ActionIcon,
   AppShell,
   Burger,
   Center,
@@ -8,11 +7,11 @@ import {
   Title,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { IconLogout } from '@tabler/icons-react';
 import logoUrl from './assets/petwork-logo.png';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { fetchMenu, type MenuItem } from './api/menu';
 import { clearSession, getSession, onUnauthorized, saveSession } from './api/session';
+import ProfileMenu from './components/ProfileMenu';
 import SideNav from './components/SideNav';
 import titleClasses from './pages/datatable/PageTitle.module.css';
 
@@ -170,9 +169,7 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
             <Title order={4}>PetWork Admin</Title>
           </Group>
           <Group gap="xs">
-            <ActionIcon variant="default" size="lg" onClick={onLogout} aria-label="Sign out">
-              <IconLogout size={18} />
-            </ActionIcon>
+            <ProfileMenu onLogout={onLogout} />
           </Group>
         </Group>
       </AppShell.Header>
