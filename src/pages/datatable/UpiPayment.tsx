@@ -1,7 +1,6 @@
 import { Anchor, Box, Button, Group, Loader, Modal, Paper, RingProgress, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import {
   IconAlertTriangle,
-  IconCircleCheck,
   IconCircleCheckFilled,
   IconCircleX,
   IconClockHour4,
@@ -20,7 +19,7 @@ interface UpiPaymentProps {
   orderNumber?: string;
   /** Ids / numbers the order can be fetched by, to watch its payment status. */
   orderKeys: string[];
-  /** The payment came through (or the store admin marked it paid): close this screen. */
+  /** The payment came through: close this screen. */
   onPaid: () => void;
   /** The payment was cancelled and the admin pressed Close. */
   onCancelled: () => void;
@@ -94,7 +93,7 @@ function QrImage({ src, dimmed, onError }: { src: string; dimmed?: boolean; onEr
 /**
  * "Scan to pay": the UPI QR from the checkout reply (cropped to the code), the amount and a countdown.
  * The order's payment status is checked every few seconds; once it's paid, a tick shows and this
- * screen closes by itself. "Mark as paid" stays as a fallback if the status can't be checked.
+ * screen closes by itself.
  */
 export default function UpiPayment({ qr, total, orderNumber, orderKeys, onPaid, onCancelled }: UpiPaymentProps) {
   const [now, setNow] = useState(() => Date.now());
@@ -118,7 +117,7 @@ export default function UpiPayment({ qr, total, orderNumber, orderKeys, onPaid, 
 
   // Watch the order's payment status until it's paid (or a minute after the QR expires).
   // One request per check: keys the backend rejects are dropped, and once a key works only it is used.
-  // If no key works, checking stops for good (the admin can still use "Mark as paid").
+  // If no key works, checking stops for good.
   useEffect(() => {
     if (!orderKeys.length || paid || cancelled) return;
     let keys = orderKeys;
@@ -209,6 +208,59 @@ export default function UpiPayment({ qr, total, orderNumber, orderKeys, onPaid, 
 
   return (
     <Stack align="center" gap="md" py="sm">
+      {/* Cancel payment: top right, with a Yes/No confirm so it isn't hit by accident. */}
+      {!paid && (
+        <Stack gap={4} align="flex-end" w="100%">
+          {cancel === 'idle' ? (
+            <Tooltip label="The order number is missing" disabled={!!orderNumber} withArrow>
+              <Button
+                variant="subtle"
+                color="red"
+                size="compact-sm"
+                radius="md"
+                leftSection={<IconX size={14} />}
+                data-disabled={!orderNumber || undefined}
+                onClick={() => orderNumber && setCancel('ask')}
+              >
+                Cancel payment
+              </Button>
+            </Tooltip>
+          ) : (
+            <Group gap="xs">
+              <Text size="sm" fw={500}>
+                Cancel this payment?
+              </Text>
+              <Button
+                color="red"
+                size="compact-sm"
+                radius="md"
+                loading={cancel === 'sending'}
+                onClick={() => void cancelPayment()}
+              >
+                Yes, cancel
+              </Button>
+              <Button
+                variant="default"
+                size="compact-sm"
+                radius="md"
+                disabled={cancel === 'sending'}
+                onClick={() => {
+                  setCancel('idle');
+                  setCancelError(null);
+                }}
+              >
+                No
+              </Button>
+            </Group>
+          )}
+          {cancelError && (
+            <Text size="xs" c="red.7">
+              {cancelError}
+            </Text>
+          )}
+        </Stack>
+      )}
+
       <Stack gap={2} align="center" ta="center">
         <Text fw={700} size="xl">
           {paid ? 'Payment received' : 'Scan to pay'}
@@ -325,59 +377,6 @@ export default function UpiPayment({ qr, total, orderNumber, orderKeys, onPaid, 
         </Group>
       </Paper>
 
-      {/* Cancel payment: small, under the QR, with a Yes/No confirm so it isn't hit by accident. */}
-      {!paid && (
-        <Stack gap={4} align="center">
-          {cancel === 'idle' ? (
-            <Tooltip label="The order number is missing" disabled={!!orderNumber} withArrow>
-              <Button
-                variant="subtle"
-                color="red"
-                size="compact-sm"
-                radius="md"
-                leftSection={<IconX size={14} />}
-                data-disabled={!orderNumber || undefined}
-                onClick={() => orderNumber && setCancel('ask')}
-              >
-                Cancel payment
-              </Button>
-            </Tooltip>
-          ) : (
-            <Group gap="xs">
-              <Text size="sm" fw={500}>
-                Cancel this payment?
-              </Text>
-              <Button
-                color="red"
-                size="compact-sm"
-                radius="md"
-                loading={cancel === 'sending'}
-                onClick={() => void cancelPayment()}
-              >
-                Yes, cancel
-              </Button>
-              <Button
-                variant="default"
-                size="compact-sm"
-                radius="md"
-                disabled={cancel === 'sending'}
-                onClick={() => {
-                  setCancel('idle');
-                  setCancelError(null);
-                }}
-              >
-                No
-              </Button>
-            </Group>
-          )}
-          {cancelError && (
-            <Text size="xs" c="red.7">
-              {cancelError}
-            </Text>
-          )}
-        </Stack>
-      )}
-
       {!paid && (
         <>
           {/* Live status of the payment check. */}
@@ -388,7 +387,7 @@ export default function UpiPayment({ qr, total, orderNumber, orderKeys, onPaid, 
                 ? "Couldn't check the payment status; retrying…"
                 : autoCheck
                   ? 'Waiting for payment… this closes by itself once paid'
-                  : "Payment can't be checked automatically; use Mark as paid once the customer has paid"}
+                  : "Payment can't be checked automatically right now"}
             </Text>
           </Group>
 
@@ -400,16 +399,6 @@ export default function UpiPayment({ qr, total, orderNumber, orderKeys, onPaid, 
             </Anchor>
           )}
 
-          <Button
-            variant="default"
-            radius="md"
-            w="100%"
-            maw={480}
-            leftSection={<IconCircleCheck size={18} />}
-            onClick={() => setPaid(true)}
-          >
-            Mark as paid
-          </Button>
         </>
       )}
 

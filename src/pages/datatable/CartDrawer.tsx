@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Box, Button, Drawer, Group, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Box, Button, Group, Modal, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core';
 import {
   IconAlertCircle,
   IconArrowLeft,
@@ -137,19 +137,21 @@ export default function CartDrawer({
   }
 
   return (
-    <Drawer
+    <Modal
       opened={opened}
       onClose={onClose}
       // The next time the cart opens, it starts on the cart again.
       onExitTransitionEnd={() => setStep('cart')}
-      position="right"
+      // A popup in the middle of the screen.
+      centered
       // Wider while the customer scans the payment QR, so the code is big and easy to read.
-      size={step === 'pay' ? 600 : 480}
+      size={step === 'pay' ? 840 : 792}
+      radius="md"
       padding={0}
       withCloseButton={false}
       // Header and footer stay put; only the middle scrolls.
       styles={{
-        content: { display: 'flex', flexDirection: 'column' },
+        content: { display: 'flex', flexDirection: 'column', maxHeight: '90dvh', overflow: 'hidden' },
         body: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
       }}
     >
@@ -171,7 +173,7 @@ export default function CartDrawer({
       </Group>
 
       {/* Body; key: each step slides in and starts scrolled to the top. */}
-      <Box key={step} p="md" bg="var(--mantine-color-gray-0)" className={classes.step} style={{ flex: 1, overflowY: 'auto' }}>
+      <Box key={step} p="md" bg="var(--mantine-color-gray-0)" className={classes.step} style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {step === 'placed' && placed && <OrderPlaced order={placed} onDone={onClose} />}
         {step === 'pay' && placed?.upiQr && (
           <UpiPayment
@@ -251,7 +253,7 @@ export default function CartDrawer({
           )}
         </TotalBar>
       )}
-    </Drawer>
+    </Modal>
   );
 }
 
