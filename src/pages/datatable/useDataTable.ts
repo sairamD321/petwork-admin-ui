@@ -16,6 +16,8 @@ export type DataTableState =
       records: DataRecord[];
       page: number;
       hasNext: boolean;
+      /** Known when the backend reports a total. */
+      totalPages?: number;
       /** Fields shown in the search bar (`quickSearchFilter: true` in the search blueprint). */
       quickSearchFields: SearchField[];
       /** Every other search field; these live behind the bar's "More filters" button. */
@@ -51,6 +53,7 @@ export function useDataTable(tableBlueprintUrl: string, searchBlueprintUrl?: str
             records: result.records,
             page,
             hasNext: result.hasNext,
+            totalPages: result.totalPages,
             quickSearchFields: searchFields.filter((f) => f.quickSearchFilter === true),
             moreFilterFields: searchFields.filter((f) => f.quickSearchFilter !== true),
           });
@@ -76,9 +79,12 @@ export function useDataTable(tableBlueprintUrl: string, searchBlueprintUrl?: str
     setAttempt((n) => n + 1);
   }, []);
 
-  /** Refetch records after a change, keeping the current list on screen until they arrive. */
-  const refresh = useCallback(() => {
-    setPage(0);
+  /**
+   * Refetch records after a change, keeping the current list on screen until they arrive.
+   * Goes back to the first page (where a new record shows) unless `keepPage` is set.
+   */
+  const refresh = useCallback((options?: { keepPage?: boolean }) => {
+    if (!options?.keepPage) setPage(0);
     setAttempt((n) => n + 1);
   }, []);
 

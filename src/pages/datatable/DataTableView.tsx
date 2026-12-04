@@ -1,5 +1,5 @@
 
-import { Button, Center, Group, Loader, Paper, SegmentedControl, Text } from '@mantine/core';
+import { Center, Group, Loader, Paper, SegmentedControl, Text } from '@mantine/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -9,7 +9,7 @@ import {
   type DisplayMode,
   type SearchField,
 } from '../../api/blueprint';
-import type { DataRecord } from '../../api/records';
+import { PAGE_SIZE, type DataRecord } from '../../api/records';
 import {
   CARD_TITLE_FIELD_NAMES,
   cartKeyOf,
@@ -26,6 +26,7 @@ import RecordCard from './RecordCard';
 import cardClasses from './RecordCard.module.css';
 import RecordTable from './RecordTable';
 import RowActions from './RowActions';
+import TablePager from './TablePager';
 import type { CartController } from './useCart';
 import { useSearchResults } from './useSearchResults';
 
@@ -37,6 +38,7 @@ interface DataTableViewProps {
   moreFilterFields: SearchField[];
   page: number;
   hasNext: boolean;
+  totalPages?: number;
   pageLoading: boolean;
   onPageChange: (page: number) => void;
   onRecordClick: (record: DataRecord, name: string) => void;
@@ -70,6 +72,7 @@ export default function DataTableView({
   moreFilterFields,
   page,
   hasNext,
+  totalPages,
   pageLoading,
   onPageChange,
   onRecordClick,
@@ -152,8 +155,9 @@ export default function DataTableView({
   const searchFields = useMemo(() => [...quickSearchFields, ...moreFilterFields], [quickSearchFields, moreFilterFields]);
   const filters = useMemo(() => activeFilters(searchFields, search), [searchFields, search]);
   const typing = searchFields.some((f) => !isDropdown(f) && filters[f.field] !== undefined);
-  // `records` changes after a save/delete refresh, which refetches the search too.
-  const { results, loadMore } = useSearchResults(blueprint.dataApi, filters, typing, records);
+  // `records` changes after any refresh (save, delete, order placed), which refetches the search's page too.
+  const searchResults = useSearchResults(blueprint.dataApi, filters, typing, records);
+  const { results } = searchResults;
 
   const visible =
     results.status === 'idle' ? records
@@ -164,18 +168,31 @@ export default function DataTableView({
     results.status === 'loading' ? 'Searching...'
     : results.status === 'error' ? 'Search failed'
     : results.status === 'ready'
-      ? `${results.records.length}${results.hasMore ? '+' : ''} result${results.records.length === 1 ? '' : 's'}`
+      ? `${results.records.length}${results.hasNext ? '+' : ''} result${results.records.length === 1 ? '' : 's'}`
     : undefined;
 
   const modes = blueprint.availableDisplayModes ?? [];
   const showModeSwitch = !!blueprint.enableMultipleDisplayModes && modes.length > 1;
   const showSearch = searchFields.length > 0;
 
-  // Only the results scroll (search and filters stay put); a new page starts at the top.
+  // One pager for both lists: the full list's pages, or the search results' pages while filtering.
+  const searching = results.status !== 'idle';
+  const pager = searching
+    ? {
+        page: searchResults.page,
+        hasNext: results.status === 'ready' && results.hasNext,
+        totalPages: results.status === 'ready' ? results.totalPages : undefined,
+        loading: results.status === 'loading',
+        onPageChange: searchResults.goToPage,
+      }
+    : { page, hasNext, totalPages, loading: pageLoading, onPageChange };
+  const showPager = results.status !== 'error' && (visible.length > 0 || pager.page > 0);
+
+  // Only the results scroll (search, filters and the pager stay put); a new page starts at the top.
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [page]);
+  }, [pager.page, searching]);
 
   return (
     <Paper
@@ -254,28 +271,19 @@ export default function DataTableView({
           )}
         </div>
       )}
-
-      {/* Searching pages with "Load more"; the unfiltered list pages with Previous / Next. */}
-      {results.status === 'ready' && results.hasMore && (
-        <Center mt="lg">
-          <Button variant="light" onClick={loadMore} loading={results.loadingMore}>
-            Load more
-          </Button>
-        </Center>
-      )}
-
-      {results.status === 'idle' && (page > 0 || hasNext) && (
-        <Group justify="flex-end" mt="lg">
-          <Button variant="default" disabled={page === 0 || pageLoading} onClick={() => onPageChange(page - 1)}>
-            Previous
-          </Button>
-          <Text size="sm">Page {page + 1}</Text>
-          <Button disabled={!hasNext || pageLoading} onClick={() => onPageChange(page + 1)}>
-            Next
-          </Button>
-        </Group>
-      )}
       </div>
+
+      {showPager && (
+        <TablePager
+          page={pager.page}
+          hasNext={pager.hasNext}
+          totalPages={pager.totalPages}
+          rowCount={visible.length}
+          pageSize={PAGE_SIZE}
+          loading={pager.loading}
+          onPageChange={pager.onPageChange}
+        />
+      )}
     </Paper>
   );
 }

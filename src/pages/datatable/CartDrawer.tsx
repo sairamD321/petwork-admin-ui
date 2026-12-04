@@ -30,6 +30,8 @@ interface CartDrawerProps {
   fallbackImages?: Record<string, string>;
   /** Variant id -> the product card's title, so cart lines and the invoice use the same full name. */
   productTitles?: Record<string, string>;
+  /** An order was placed, paid or cancelled: the page's list should show what the backend now has. */
+  onOrderChanged?: () => void;
 }
 
 type Step = 'cart' | 'checkout' | 'pay' | 'placed';
@@ -53,7 +55,15 @@ interface PlacedOrder {
  * Checkout opens a second screen in the same panel: customer name and mobile, the cart again, payment mode,
  * and Place order, which POSTs the cart to the checkout API and shows an "Order placed" screen.
  */
-export default function CartDrawer({ opened, onClose, cart, updateAction, fallbackImages, productTitles }: CartDrawerProps) {
+export default function CartDrawer({
+  opened,
+  onClose,
+  cart,
+  updateAction,
+  fallbackImages,
+  productTitles,
+  onOrderChanged,
+}: CartDrawerProps) {
   const [step, setStep] = useState<Step>('cart');
   const [customer, setCustomer] = useState<Customer | null>(null);
   // Set when Print is pressed with missing details, so every empty field shows its error.
@@ -68,13 +78,22 @@ export default function CartDrawer({ opened, onClose, cart, updateAction, fallba
   /** The cart and checkout screens (not the payment / order placed screens after it). */
   const inCart = step === 'cart' || step === 'checkout';
 
-  // Paid: the QR screen closes and the "Order placed" screen (with Print receipt) takes its place.
-  const closePayment = useCallback(() => setStep('placed'), []);
-  // Payment cancelled: close the cart, and let the cart and product cards reload whatever the backend now has.
-  const paymentCancelled = useCallback(() => {
+  /** The order changed on the server: reload the cart (cards, count, this panel) and the page's list. */
+  const orderChanged = useCallback(() => {
     notifyCartChanged();
+    onOrderChanged?.();
+  }, [onOrderChanged]);
+
+  // Paid: the QR screen closes and the "Order placed" screen (with Print receipt) takes its place.
+  const closePayment = useCallback(() => {
+    setStep('placed');
+    orderChanged();
+  }, [orderChanged]);
+  // Payment cancelled: close the cart, and reload whatever the backend now has.
+  const paymentCancelled = useCallback(() => {
+    orderChanged();
     onClose();
-  }, [onClose]);
+  }, [onClose, orderChanged]);
 
   function goToCheckout() {
     setStep('checkout');
@@ -108,8 +127,8 @@ export default function CartDrawer({ opened, onClose, cart, updateAction, fallba
       });
       // ONLINE: the customer scans the QR first; CASH (or no QR sent back) goes straight to "Order placed".
       setStep(paymentMode === 'ONLINE' && upiQrOf(reply) ? 'pay' : 'placed');
-      // The cart is now empty on the server: product cards, the cart count and this panel catch up.
-      notifyCartChanged();
+      // The cart is now empty on the server (and stock / orders changed): the cart and the list catch up.
+      orderChanged();
     } catch (err) {
       setPlaceError(err instanceof Error ? err.message : 'Could not place the order.');
     } finally {

@@ -27,7 +27,7 @@ interface UpiPaymentProps {
 }
 
 /** How often the order's payment status is checked while the QR is up. */
-const POLL_MS = 5000;
+const POLL_MS = 2500;
 /** Keep checking this long after the QR expires, for a payment made in its last seconds. */
 const GRACE_MS = 60_000;
 /** How long the "Payment received" tick shows before this screen closes. */

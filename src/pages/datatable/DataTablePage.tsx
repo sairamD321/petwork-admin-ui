@@ -1,6 +1,6 @@
 import { ActionIcon, Alert, Badge, Button, Group, Paper, SimpleGrid, Skeleton, Stack, Text, Title } from '@mantine/core';
 import { IconAlertCircle, IconArrowLeft } from '@tabler/icons-react';
-import { createElement, lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { createElement, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { recordIdOf, type BlueprintAction } from '../../api/blueprint';
 import { deleteRecord, type DataRecord } from '../../api/records';
 import {
@@ -106,6 +106,7 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
   // The cart is shared by the product cards (Add to Cart) and the cart panel (header "Cart").
   const cart = useCart(blueprint);
   const [cartOpen, setCartOpen] = useState(false);
+  const refreshKeepingPage = useCallback(() => refresh({ keepPage: true }), [refresh]);
   const cartHeaderAction = (blueprint?.actions ?? []).find((a) => isCartNamed(a) && !!a.dataApi && !a.blueprintApi);
   // Quantity changes in the panel go to the add action's createApi, else the cart's own endpoint.
   const cartUpdateAction =
@@ -228,6 +229,8 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
       updateAction={cartUpdateAction}
       fallbackImages={cartFallbackImages}
       productTitles={cartProductTitles}
+      // Stock and order lists change with every order: refetch the page the user is on.
+      onOrderChanged={refreshKeepingPage}
     />
   );
 
@@ -323,6 +326,7 @@ export default function DataTablePage({ title, tableBlueprintUrl, searchBlueprin
           moreFilterFields={state.moreFilterFields}
           page={state.page}
           hasNext={state.hasNext}
+          totalPages={state.totalPages}
           pageLoading={pageLoading}
           onPageChange={goToPage}
           onRecordClick={(record, name) => {

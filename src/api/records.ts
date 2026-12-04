@@ -1,7 +1,7 @@
 import { recordUrl, resolveApiPath, resolveRecordPath } from './blueprint';
 import { shareInFlight } from './cache';
 import { LEGACY_ID_NAMES, parseCartKey, toCartKey, UPC_NAMES, VARIANT_ID_NAMES } from './cartKey';
-import { ApiError, apiRequest } from './client';
+import { ApiError, apiRequest, apiRequestWithHeaders } from './client';
 import { productCardTitleOf } from '../pages/datatable/cellValue';
 
 /** A row from a blueprint's `dataApi`; its shape is described by the blueprint's columns. */
@@ -10,9 +10,12 @@ export type DataRecord = Record<string, unknown>;
 export interface RecordPage {
   records: DataRecord[];
   hasNext: boolean;
+  /** Total pages, when the backend says how many records there are in all. */
+  totalPages?: number;
 }
 
-const PAGE_SIZE = 24;
+/** Rows per page, for the full list and for filtered searches alike. */
+export const PAGE_SIZE = 24;
 
 /** Accepts either a bare array or a `{ records: [...] }` envelope. */
 function toRecords(body: unknown): DataRecord[] {
@@ -23,41 +26,54 @@ function toRecords(body: unknown): DataRecord[] {
   return [];
 }
 
-function toRecordPage(body: unknown, page: number): RecordPage {
+const TOTAL_KEYS = ['total', 'totalCount', 'totalRecords', 'totalElements'];
+
+const countFrom = (v: unknown) => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+};
+
+/**
+ * One page of records and whether another follows. The backend's own word wins: `hasNext` / `last`,
+ * then `totalPages`, then a total count (body, else the `X-Total-Count` header); with none of those,
+ * a full page means there may be more.
+ */
+function toRecordPage(body: unknown, page: number, headers?: Headers): RecordPage {
   const records = toRecords(body);
-  let hasNext = records.length === PAGE_SIZE;
+  const meta: Record<string, unknown> = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 
-  if (body && typeof body === 'object' && !Array.isArray(body)) {
-    const metadata = body as { hasNext?: unknown; totalPages?: unknown; total?: unknown };
-    if (typeof metadata.hasNext === 'boolean') {
-      hasNext = metadata.hasNext;
-    } else if (typeof metadata.totalPages === 'number') {
-      hasNext = page + 1 < metadata.totalPages;
-    } else if (typeof metadata.total === 'number') {
-      hasNext = (page + 1) * PAGE_SIZE < metadata.total;
-    }
-  }
+  const totalKey = TOTAL_KEYS.find((k) => countFrom(meta[k]) !== undefined);
+  const total = totalKey ? countFrom(meta[totalKey]) : countFrom(headers?.get('X-Total-Count'));
+  const totalPages =
+    countFrom(meta.totalPages) ?? (total !== undefined ? Math.max(1, Math.ceil(total / PAGE_SIZE)) : undefined);
 
-  return { records, hasNext };
+  let hasNext: boolean;
+  if (typeof meta.hasNext === 'boolean') hasNext = meta.hasNext;
+  else if (typeof meta.last === 'boolean') hasNext = !meta.last;
+  else if (totalPages !== undefined) hasNext = page + 1 < totalPages;
+  else hasNext = records.length >= PAGE_SIZE;
+
+  return { records, hasNext, totalPages };
+}
+
+function withPage(path: string, params: URLSearchParams, page: number): string {
+  params.set('page', String(page));
+  params.set('size', String(PAGE_SIZE));
+  return `${path}${path.includes('?') ? '&' : '?'}${params}`;
 }
 
 async function loadRecordsPage(url: string): Promise<RecordPage> {
   const query = url.slice(url.indexOf('?') + 1);
   const page = Number(new URLSearchParams(query).get('page') ?? 0);
-  return toRecordPage(await apiRequest<unknown>(url), page);
+  const { data, headers } = await apiRequestWithHeaders<unknown>(url);
+  return toRecordPage(data, page, headers);
 }
 
 const loadRecordsPageShared = shareInFlight(loadRecordsPage);
 
-function recordsPageUrl(dataApi: string, page: number): string {
-  const path = resolveApiPath(dataApi);
-  const separator = path.includes('?') ? '&' : '?';
-  return `${path}${separator}page=${page}&size=${PAGE_SIZE}`;
-}
-
-/** Fetches one page of records, always fresh from the backend (not cached). */
+/** Fetches one page of records (`{dataApi}?page={page}&size=24`), always fresh from the backend (not cached). */
 export function fetchRecords(dataApi: string, page: number): Promise<RecordPage> {
-  return loadRecordsPageShared(recordsPageUrl(dataApi, page));
+  return loadRecordsPageShared(withPage(resolveApiPath(dataApi), new URLSearchParams(), page));
 }
 
 /**
@@ -66,24 +82,16 @@ export function fetchRecords(dataApi: string, page: number): Promise<RecordPage>
  */
 export const fetchOptions = shareInFlight(async (api: string) => toRecords(await apiRequest<unknown>(resolveApiPath(api))));
 
-/** Page size for filtered searches. */
-export const SEARCH_PAGE_SIZE = 24;
-
 /**
  * GET `{dataApi}?field=value&...&page={page}&size=24` — the backend does the filtering.
  * Not cached: filters change with every keystroke and results must stay fresh.
  */
-export async function searchRecords(
+export function searchRecords(
   dataApi: string,
   filters: Record<string, string>,
   page: number,
-): Promise<DataRecord[]> {
-  const path = resolveApiPath(dataApi);
-  const params = new URLSearchParams(filters);
-  params.set('page', String(page));
-  params.set('size', String(SEARCH_PAGE_SIZE));
-  const sep = path.includes('?') ? '&' : '?';
-  return toRecords(await apiRequest<unknown>(`${path}${sep}${params}`));
+): Promise<RecordPage> {
+  return loadRecordsPage(withPage(resolveApiPath(dataApi), new URLSearchParams(filters), page));
 }
 
 /** POST a new record to a form blueprint's `createApi`. */
