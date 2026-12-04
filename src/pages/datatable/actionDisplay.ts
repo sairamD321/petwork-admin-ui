@@ -64,6 +64,19 @@ export const isPrintAction = (a: BlueprintAction) => /print/i.test(`${a.action} 
 /** "View" row actions GET `dataApi` (with `{variantId}` or `{upc}` filled in) and show the product page. */
 export const isViewAction = (a: BlueprintAction) => a.action.trim().toLowerCase() === 'view' && !!a.dataApi;
 
+/** Workflow actions are colour-coded: Dispatch blue, Receive green, Cancel / Reject / Delete red. */
+const ACTION_COLORS: [RegExp, string][] = [
+  [/cancel|reject|delete|remove/, 'red'],
+  [/receive|approve|accept|complete/, 'green'],
+  [/dispatch|send|ship/, 'indigo'],
+];
+
+export function actionColor(a: BlueprintAction): string | undefined {
+  if (isDeleteAction(a)) return 'red';
+  const name = `${a.action} ${actionLabel(a)}`.toLowerCase();
+  return ACTION_COLORS.find(([pattern]) => pattern.test(name))?.[1];
+}
+
 /**
  * Workflow actions only make sense in some record statuses (e.g. transfers): Dispatch and Cancel while
  * DRAFT, Receive once DISPATCHED, nothing after that. Other actions, and records without a status, are

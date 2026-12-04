@@ -1,7 +1,15 @@
 import { ActionIcon, Button, Group, Tooltip } from '@mantine/core';
 import { IconPencil, IconTrash } from '@tabler/icons-react';
 import type { BlueprintAction } from '../../api/blueprint';
-import { actionIcon, actionLabel, isActionEnabled, isCartAction, isDeleteAction, isEditAction } from './actionDisplay';
+import {
+  actionColor,
+  actionIcon,
+  actionLabel,
+  isActionEnabled,
+  isCartAction,
+  isDeleteAction,
+  isEditAction,
+} from './actionDisplay';
 import CartStepper from './CartStepper';
 
 /** The record's cart line, for "Add to Cart" actions. */
@@ -21,8 +29,10 @@ interface RowActionsProps {
   record?: Record<string, unknown>;
 }
 
-/** Faded, not boxed: a disabled action keeps the row's light look. */
+/** Faded, not boxed: a disabled icon action keeps the row's light look. */
 const DISABLED_STYLE = { background: 'transparent', opacity: 0.35, cursor: 'not-allowed', transition: 'opacity 150ms ease' };
+/** Disabled text actions keep their solid pill and colour, just softened. */
+const DISABLED_BUTTON_STYLE = { opacity: 0.5, cursor: 'not-allowed', transition: 'opacity 150ms ease' };
 
 /** A record's blueprint row-level actions. */
 export default function RowActions({ actions, onAction, variant = 'icons', cart, record }: RowActionsProps) {
@@ -32,9 +42,27 @@ export default function RowActions({ actions, onAction, variant = 'icons', cart,
     event.stopPropagation();
     if (enabled(a)) onAction(a);
   };
-  /** `data-disabled` (not `disabled`) so the click above still stops at the button. */
-  const off = (a: BlueprintAction) =>
-    enabled(a) ? {} : { 'data-disabled': true, 'aria-disabled': true, style: DISABLED_STYLE };
+  /**
+   * Only `aria-disabled`: `disabled` would stop the click reaching `run` (which keeps it off the row), and
+   * Mantine's `data-disabled` look turns every button grey, losing the action's colour.
+   */
+  const off = (a: BlueprintAction, style: React.CSSProperties = DISABLED_STYLE) =>
+    enabled(a) ? {} : { 'aria-disabled': true, style };
+  /** A labelled action: a solid pill in the action's colour (blue when it has none). */
+  const textButton = (a: BlueprintAction, label: string) => (
+    <Button
+      key={a.action}
+      variant="filled"
+      size="compact-sm"
+      px="sm"
+      radius="xl"
+      color={actionColor(a) ?? 'indigo'}
+      onClick={run(a)}
+      {...off(a, DISABLED_BUTTON_STYLE)}
+    >
+      {label}
+    </Button>
+  );
 
   // "Add to Cart" actions become a quantity stepper; the others stay buttons.
   const cartActions = cart ? actions.filter(isCartAction) : [];
@@ -75,9 +103,7 @@ export default function RowActions({ actions, onAction, variant = 'icons', cart,
               </ActionIcon>
             </Tooltip>
           ) : (
-            <Button key={a.action} variant="subtle" size="compact-xs" onClick={run(a)} {...off(a)}>
-              {label}
-            </Button>
+            textButton(a, label)
           );
         })}
       </Group>
@@ -85,22 +111,19 @@ export default function RowActions({ actions, onAction, variant = 'icons', cart,
   }
 
   return (
-    <Group gap={4} wrap="nowrap" justify="flex-end">
+    <Group gap={8} wrap="nowrap" justify="flex-end">
       {steppers}
       {actions.map((a) => {
         const Icon = actionIcon(a);
         const label = actionLabel(a);
-        const color = isDeleteAction(a) ? 'red' : undefined;
         return Icon ? (
           <Tooltip key={a.action} label={label} withArrow>
-            <ActionIcon variant="subtle" color={color} aria-label={label} onClick={run(a)} {...off(a)}>
+            <ActionIcon variant="subtle" color={actionColor(a)} aria-label={label} onClick={run(a)} {...off(a)}>
               <Icon size={18} />
             </ActionIcon>
           </Tooltip>
         ) : (
-          <Button key={a.action} variant="subtle" size="compact-xs" color={color} onClick={run(a)} {...off(a)}>
-            {label}
-          </Button>
+          textButton(a, label)
         );
       })}
     </Group>
