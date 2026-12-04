@@ -1,4 +1,4 @@
-import { Checkbox, Select, TextInput } from '@mantine/core';
+import { Checkbox, Loader, Select, TextInput } from '@mantine/core';
 import { useEffect, useMemo, useState } from 'react';
 import type { FormFieldDef } from '../../api/blueprint';
 import { fetchOptions } from '../../api/records';
@@ -46,18 +46,54 @@ function toOptions(rows: Record<string, unknown>[], code: string, name: string):
     .map((r) => ({ value: String(r[code]), label: String(r[name] ?? r[code]) }));
 }
 
-/** Options come from the field's `api` when it is set, else from its `staticDropDownValues`. */
+/** Server-side option search starts this long after the last keystroke, once this many characters are typed. */
+const SEARCH_DELAY_MS = 300;
+const SEARCH_MIN_CHARS = 2;
+
+/** `{api}&{param}={text}` (`?` when the api has no query string yet). */
+function searchUrl(api: string, param: string, text: string): string {
+  return `${api}${api.includes('?') ? '&' : '?'}${encodeURIComponent(param)}=${encodeURIComponent(text)}`;
+}
+
+/** Shows everything as is: with `searchParam` the server has already matched the options. */
+const noClientFilter = ({ options }: { options: unknown[] }) => options;
+
+/**
+ * Options come from the field's `api` when it is set, else from its `staticDropDownValues`.
+ * With `searchParam`, typing (2+ characters, 300 ms after the last key) asks the server for matches,
+ * and those replace the options; clearing the text brings back the first load.
+ */
 function DropdownField({ field, value, error, disabled, onChange }: FormFieldProps) {
   const [remoteOptions, setRemoteOptions] = useState<Option[]>([]);
   const [failed, setFailed] = useState(false);
   const code = field.dropdownCode ?? 'code';
   const name = field.dropdownValue ?? 'name';
   const api = field.api?.trim();
+  const searchParam = api ? field.searchParam?.trim() : undefined;
   const staticOptions = useMemo(
     () => toOptions(field.staticDropDownValues ?? [], code, name),
     [field.staticDropDownValues, code, name],
   );
-  const options = api ? remoteOptions : staticOptions;
+
+  const [search, setSearch] = useState('');
+  const [searchResults, setSearchResults] = useState<Option[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  /** The picked option, kept so its label still shows when a search's results don't include it. */
+  const [picked, setPicked] = useState<Option | null>(null);
+
+  const selected = typeof value === 'string' && value ? value : null;
+  const loaded = api ? (searchResults ?? remoteOptions) : staticOptions;
+
+  // The selected option always stays in the list: from what's shown, else the one picked, else (a
+  // value set before any options loaded) its code as the label rather than a blank box.
+  const options = useMemo(() => {
+    if (!selected || loaded.some((o) => o.value === selected)) return loaded;
+    const keep =
+      [...remoteOptions, ...(searchResults ?? [])].find((o) => o.value === selected) ??
+      (picked?.value === selected ? picked : { value: selected, label: selected });
+    return [keep, ...loaded];
+  }, [selected, loaded, remoteOptions, searchResults, picked]);
+  const selectedLabel = options.find((o) => o.value === selected)?.label;
 
   useEffect(() => {
     if (!api) return;
@@ -74,16 +110,56 @@ function DropdownField({ field, value, error, disabled, onChange }: FormFieldPro
     };
   }, [api, code, name]);
 
+  useEffect(() => {
+    if (!api || !searchParam) return;
+    const text = search.trim();
+    // Too short, or just the picked option's label (Select writes it into the box): show the first load.
+    if (text.length < SEARCH_MIN_CHARS || text === selectedLabel) {
+      setSearchResults(null);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      fetchOptions(searchUrl(api, searchParam, text))
+        .then((rows) => {
+          if (!cancelled) setSearchResults(toOptions(rows, code, name));
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, SEARCH_DELAY_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [api, searchParam, search, selectedLabel, code, name]);
+
   return (
     <Select
       {...labelProps(field, error ?? (failed ? 'Could not load options' : undefined))}
       placeholder={field.placeholder || `Select ${field.displayName.toLowerCase()}`}
       data={options}
-      value={typeof value === 'string' && value ? value : null}
-      onChange={(v) => onChange(v ?? '')}
+      value={selected}
+      onChange={(v, option) => {
+        setPicked(v ? { value: v, label: option.label } : null);
+        onChange(v ?? '');
+      }}
       searchable
+      {...(searchParam
+        ? {
+            searchValue: search,
+            onSearchChange: setSearch,
+            filter: noClientFilter,
+            rightSection: searching ? <Loader size="xs" /> : undefined,
+          }
+        : {})}
       disabled={disabled}
-      nothingFoundMessage="No matches"
+      nothingFoundMessage={searching ? 'Searching…' : 'No matches'}
     />
   );
 }
