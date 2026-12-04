@@ -94,6 +94,11 @@ export interface FormFieldDef {
   api?: string;
   /** Fixed dropdown options, read with `dropdownCode` / `dropdownValue` like rows from `api`. */
   staticDropDownValues?: Record<string, string>[];
+  /**
+   * Query parameter for server-side option search: typing calls `{api}&{searchParam}={text}` and
+   * shows that response instead of filtering the options already loaded.
+   */
+  searchParam?: string;
   values?: { radioValue: string }[];
   /** e.g. ` field.petType =='Cat' && field.productType == 'Food'` */
   visibilityCriteria?: string;
